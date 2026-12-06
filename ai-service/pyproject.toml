@@ -1,0 +1,38 @@
+[project]
+name = "ai-service"
+version = "0.1.0"
+description = "Document parsing, chunking, retrieval and generation service for DocuTrace"
+readme = "README.md"
+authors = [
+    { name = "Anshu", email = "heyyanshu.07@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.2",
+    "httpx>=0.29.0",
+    "numpy>=2.5.5",
+    "pydantic-settings>=2.16.4",
+    "pymupdf>=2.2",
+    "python-docx>=1.2.0",
+    "python-multipart>=0.0.34",
+    "sentence-transformers>=6.3.0",
+    "tenacity>=9.2.1",
+    "tqdm>=4.70.1",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
