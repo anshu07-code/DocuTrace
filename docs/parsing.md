@@ -91,10 +91,14 @@ later without changing the contract.
    (`3.2.1`) do get levels 2–3. If this hurts citation breadcrumbs, infer
    hierarchy from position/size in Day 2–3.
 2. **Tables are line-level, not row-level.** No cell/row/column model yet.
-3. **Two-column reading order is not resolved.** The parser only warns. The
-   Attention paper extracts as full-width lines, so it produces no warning;
-   Bristol/NIST table-heavy pages suppress the column heuristic. Column-aware
-   parsing and DOCX support are Day 2.
+3. **Two-column reading order is not resolved — and the corpus does not need
+   it yet.** The parser only warns. Span-level inspection confirmed that every
+   corpus page, including the Attention references, is single-column: the
+   references flow full-width (x 108–504) in citation order, so there is no
+   interleaved text to fix. Bristol/NIST two-column-looking pages are all real
+   table regions, which the line-level table handling already covers. A
+   column reader stays deferred until a true multi-column document is added to
+   the corpus; until then the existing heuristic will flag one if it appears.
 4. **Rotated text is skipped** (283 lines in Attention, 3 in NIST). These are
    side stamps/watermarks, not body text. The count is reported.
 5. **No OCR.** Empty pages produce an explicit warning; a scanned PDF is later
@@ -106,9 +110,65 @@ later without changing the contract.
 
 - `parse <path>` — summary; `--headings` prints the outline.
 - `--no-tables` — skips `find_tables()` (Attention: 5.1 s → 1.8 s); table
-  headers can then appear as headings.
+  headers can then appear as headings. PDF only.
+- `--normalize` — applies Unicode normalization before printing/writing.
 - `--document-id` — overrides the default file stem; blank is rejected.
 - `--json PATH` — writes the full `ParsedDocument`; parent directories are
   created.
-- Missing file, non-PDF suffix, encrypted PDF, empty PDF, and blank document id
-  exit with code 1 and a short error on stderr.
+- Missing file, unsupported suffix, encrypted PDF, empty PDF, and blank
+  document id exit with code 1 and a short error on stderr.
+
+## Day 2: DOCX parsing and normalization
+
+### DOCX (``app/parsers/docx.py``)
+
+A DOCX has no page grid, so the parser emits one synthetic page
+(``page_no=1``, ``width == height == 0.0`` — the `Page` schema was relaxed
+from `gt=0` to `ge=0` on Day 2 to allow this signal). Structure lives in
+heading *styles* instead:
+
+- `Title` -> one `title` block; subsequent Title-style paragraphs become
+  headings.
+- `Heading N` -> `heading` with `level = min(N, 3)`.
+- A bold, numbered body paragraph that fits on one line is treated as a
+  heading fallback, so documents that fake headings with direct formatting are
+  still navigable.
+- `List Bullet`/`List Number` styles (or any paragraph with numbering) ->
+  `list`.
+- Tables are read in body order; each non-empty cell line becomes a `table`
+  block. Merged cells are deduplicated by their underlying XML element so a
+  merge is never counted twice.
+- **Headers/footers are never read** (only `document.body` is iterated).
+- TOC-styled paragraphs are skipped and counted in a warning, so a table of
+  contents never leaks into the index or citation breadcrumbs.
+- Only top-level body blocks are handled; content nested inside a table cell
+  is flattened to cell text, not to headings.
+
+Block ids stay deterministic: `p001-bNN` on the single synthetic page.
+
+### Format dispatch (``app/parsers/__init__.py``)
+
+`parse_document(path)` is the single ingestion entry point: `.pdf` ->
+`parse_pdf`, `.docx` -> `parse_docx`, `.doc` -> explicit error asking the user
+to re-save as DOCX, anything else -> `unsupported file type`.
+
+### Normalization (``app/preprocessing/text.py``)
+
+`normalize_text` is pure and idempotent; `normalize_document` copies the
+`ParsedDocument` with every block (and the title) normalized, dropping blocks
+that collapse to empty and adding a warning when it drops any. Rules:
+
+- **NFKC**: ligatures (`ﬁ` -> `fi`), full-width, circled numbers.
+- **Quote/dash folding**: curly quotes -> ASCII quotes; en/em/hyphen dashes ->
+  hyphen; ellipsis -> `...`; NBSP/thin-space -> space; soft hyphen removed.
+- **Zero-width** (incl. BOM/ZWJ) removed; control characters -> space;
+  in-block whitespace collapsed to single spaces.
+- **No case folding, lemmatization, or stopwords** — that is retrieval policy
+  (Day 4-7), and it would corrupt the displayed citation quotes.
+
+## Day 1 notes (now covered)
+
+The flat-hierarchy and line-level-table limitations listed above still apply
+to PDF parsing; DOCX adds its own: only styled/bold headings are detected, and
+there are no page numbers to cite (sections cite via heading path instead).
+

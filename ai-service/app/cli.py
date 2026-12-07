@@ -17,7 +17,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from app.parsers.pdf import parse_pdf
+from app.parsers import parse_document
+from app.preprocessing import normalize_document
 from app.schemas import ParsedDocument
 
 __all__ = ["main"]
@@ -62,12 +63,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
-    parse_command = commands.add_parser("parse", help="parse one PDF and print a summary")
-    parse_command.add_argument("path", type=Path, help="path to a PDF file")
+    parse_command = commands.add_parser("parse", help="parse one PDF or DOCX and print a summary")
+    parse_command.add_argument("path", type=Path, help="path to a PDF or DOCX file")
     parse_command.add_argument(
         "--headings",
         action="store_true",
         help="print the detected heading outline",
+    )
+    parse_command.add_argument(
+        "--normalize",
+        action="store_true",
+        help="apply Unicode normalisation (NFKC + quote/dash folding) before printing",
     )
     parse_command.add_argument(
         "--no-tables",
@@ -93,11 +99,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"unknown command: {args.command}")
 
     try:
-        document = parse_pdf(
+        document = parse_document(
             args.path,
             document_id=args.document_id,
             detect_tables=not args.no_tables,
         )
+        if args.normalize:
+            document = normalize_document(document)
     except (FileNotFoundError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -107,6 +115,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.json is not None:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(document.model_dump_json(indent=2), encoding="utf-8")
+
+    if args.normalize:
+        print("  norm    : on")
+    if args.json is not None:
         print(f"  json    : {args.json}")
 
     return 0

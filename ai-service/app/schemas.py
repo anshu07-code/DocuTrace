@@ -111,11 +111,16 @@ class TextBlock(Schema):
 
 
 class Page(Schema):
-    """One PDF page. Dimensions are needed for header/footer and column rules."""
+    """One PDF page, or the single synthetic page of a DOCX.
+
+    Dimensions are in PDF points. DOCX has no page grid, so it uses
+    ``width == height == 0.0``; the header/footer and column rules therefore
+    never fire for DOCX, which is exactly what we want.
+    """
 
     page_no: int = Field(ge=1)
-    width: float = Field(gt=0)
-    height: float = Field(gt=0)
+    width: float = Field(ge=0)
+    height: float = Field(ge=0)
     is_toc: bool = False
     blocks: tuple[TextBlock, ...] = ()
 
