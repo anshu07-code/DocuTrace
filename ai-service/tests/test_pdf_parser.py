@@ -172,7 +172,7 @@ def test_cli_writes_json_and_reports_summary(
 
 def test_cli_rejects_bad_input(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["parse", str(RAW / "SOURCES.md")]) == 1
-    assert "not a PDF" in capsys.readouterr().err
+    assert "unsupported file type: .md" in capsys.readouterr().err
 
     assert (
         main(["parse", str(RAW / "it_acceptable_use_strathclyde.pdf"), "--document-id", " "]) == 1
