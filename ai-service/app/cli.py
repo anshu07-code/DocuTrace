@@ -3,8 +3,9 @@
 Run from ``ai-service/``::
 
     uv run python -m app.cli parse data/raw/staff_handbook_borders.pdf --headings
-    uv run python -m app.cli index data/raw/it_acceptable_use_strathclyde.pdf --out data/index/strathclyde.npz
-    uv run python -m app.cli search "password rules" --index data/index/strathclyde.npz
+    uv run python -m app.cli index data/raw/*.pdf --out data/index/corpus.npz
+    uv run python -m app.cli search "password rules" --index data/index/corpus.npz
+    uv run python -m app.cli ask "password rules" --index data/index/corpus.npz
 
 The CLI is a debugging tool, not the production API. It reads and embeds real
 files so retrieval quality can be eyeballed before any backend exists.
@@ -21,6 +22,7 @@ from pathlib import Path
 
 from app.chunking.chunker import chunk_document
 from app.core.config import settings
+from app.generation.pipeline import answer_question
 from app.parsers import parse_document
 from app.preprocessing import normalize_document
 from app.retrieval.local_index import LocalIndex
@@ -126,6 +128,18 @@ def _run_index(args: argparse.Namespace) -> int:
     return 0
 
 
+def _scope_from_args(args: argparse.Namespace) -> AccessScope:
+    if args.doc:
+        print(f"scope: documents only -> {', '.join(sorted(args.doc))}")
+        return AccessScope(
+            tenant_id="cli",
+            user_id="dev",
+            document_ids=frozenset(args.doc),
+        )
+    print("scope: allow_all (dev only - never use in production)")
+    return AccessScope(tenant_id="cli", user_id="dev", allow_all=True)
+
+
 def _run_search(args: argparse.Namespace) -> int:
     try:
         index = LocalIndex.load(args.index)
@@ -133,16 +147,7 @@ def _run_search(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    if args.doc:
-        scope = AccessScope(
-            tenant_id="cli",
-            user_id="dev",
-            document_ids=frozenset(args.doc),
-        )
-        print(f"scope: documents only -> {', '.join(sorted(args.doc))}")
-    else:
-        scope = AccessScope(tenant_id="cli", user_id="dev", allow_all=True)
-        print("scope: allow_all (dev only - never use in production)")
+    scope = _scope_from_args(args)
 
     hits = index.search(args.query, scope, top_k=args.top_k)
     if not hits:
@@ -156,6 +161,43 @@ def _run_search(args: argparse.Namespace) -> int:
             snippet = f"{snippet[:100]} ..."
         print(f"  {hit.rank}. score={hit.score:.4f}  p{hit.page_start}-{hit.page_end}  {heading}")
         print(f"      {snippet!r}")
+
+    return 0
+
+
+def _run_ask(args: argparse.Namespace) -> int:
+    try:
+        index = LocalIndex.load(args.index)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    scope = _scope_from_args(args)
+    try:
+        result = answer_question(index, args.question, scope, top_k=args.top_k)
+    except Exception as exc:  # CLI boundary: show a clean error, not a traceback
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print("\nanswer:")
+    print(result.text)
+
+    if result.citations:
+        print("\ncitations:")
+        cited = {citation.chunk_id for citation in result.citations}
+        for number, hit in enumerate(result.evidence, start=1):
+            if hit.chunk_id not in cited:
+                continue
+            heading = " > ".join(hit.heading_path) if hit.heading_path else "(no heading)"
+            snippet = " ".join(hit.text.split())
+            if len(snippet) > 100:
+                snippet = f"{snippet[:100]} ..."
+            print(f"  [{number}] p{hit.page_start}-{hit.page_end}  {heading}")
+            print(f"      {snippet!r}")
+    elif result.abstained:
+        print("\n(abstained: no supporting evidence cited)")
+    else:
+        print("\n(warning: answer contains no valid citations)")
 
     return 0
 
@@ -237,6 +279,32 @@ def _build_parser() -> argparse.ArgumentParser:
         help="restrict search to a document id; repeatable",
     )
 
+    ask_command = commands.add_parser(
+        "ask",
+        help="retrieve evidence and generate a grounded answer",
+    )
+    ask_command.add_argument("question", type=str, help="natural-language question")
+    ask_command.add_argument(
+        "--index",
+        type=Path,
+        default=settings.index_dir / "corpus.npz",
+        metavar="PATH",
+        help="index to load (default: data/index/corpus.npz)",
+    )
+    ask_command.add_argument(
+        "--top-k",
+        type=int,
+        default=4,
+        help="evidence chunks to send to Gemini",
+    )
+    ask_command.add_argument(
+        "--doc",
+        action="append",
+        default=[],
+        metavar="DOC_ID",
+        help="restrict evidence to a document id; repeatable",
+    )
+
     return parser
 
 
@@ -248,6 +316,7 @@ def main(argv: list[str] | None = None) -> int:
         "parse": _run_parse,
         "index": _run_index,
         "search": _run_search,
+        "ask": _run_ask,
     }
     handler = handlers.get(args.command)
     if handler is None:

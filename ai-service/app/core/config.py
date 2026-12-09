@@ -51,7 +51,7 @@ class Settings(BaseSettings):
 
     # --- Generation (optional until Day 5) --------------------------------
     gemini_api_key: SecretStr | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
 
     # --- Internal service auth (optional until Day 12) --------------------
     ai_service_token: SecretStr | None = None
