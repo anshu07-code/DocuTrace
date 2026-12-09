@@ -92,7 +92,7 @@ def test_budget_ordinals_and_determinism() -> None:
 def test_overlap_carries_tail_blocks() -> None:
     chunks = chunk_document(_document(*_small_blocks(40)), mode="fixed")
 
-    for previous, current in zip(chunks, chunks[1:]):
+    for previous, current in zip(chunks, chunks[1:], strict=False):
         assert set(previous.block_ids) & set(current.block_ids)
 
 

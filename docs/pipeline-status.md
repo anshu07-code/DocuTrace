@@ -5,12 +5,13 @@ working day; this file moves with the code, so it always matches `main`.
 
 ## TL;DR
 
-- **Indexing: NOT done yet.** Indexing = chunk → embed → store vectors. We
-  have completed the two stages *before* it (parse + normalize). Chunking is
-  the next step (Day 3), then embedding + hybrid index (Day 4).
+- **Indexing: local baseline done (Days 3–5).** Parse → normalize → structure
+  chunk → BGE embed → local `.npz` index. pgvector + Postgres FTS lands on Day 11.
+- **Retrieval: dense baseline measured (Day 6).** 30-question gold set:
+  R@1 0.900, R@3 0.967, R@5 1.000, MRR 0.942. Hybrid + rerank next (Days 7–11).
 - Four stages of the RAG contract: **Indexing → Retrieval → Augmentation →
-  Generation.** LangGraph (Day 12+) will only orchestrate stages that already
-  exist as plain functions.
+  Generation.** All four have a plain-function baseline; LangGraph (Day 12+) will
+  only orchestrate stages that already exist.
 
 ## Flowchart
 
@@ -22,7 +23,7 @@ flowchart LR
     N["Normalize<br/><i>NFKC · quote folding</i><br/>drop empty blocks"]
     C["Chunk<br/><i>Day 3 · fixed / recursive / structure</i>"]
     E["Embed<br/><i>Day 4 · bge-small-en-v1.5</i><br/>BGE query prefix on queries"]
-    IDX[("pgvector + FTS index<br/><i>Day 11</i>")]
+    IDX[("local .npz index<br/><i>Day 4</i><br/>pgvector + FTS Day 11")]
     SRC --> P --> N --> C --> E --> IDX
   end
 
@@ -49,9 +50,9 @@ flowchart LR
   classDef done fill:#e2f4e2,stroke:#2e7d32,color:#1b3d1b;
   classDef wip fill:#fff3cd,stroke:#b58900,color:#4a3b00;
   classDef todo fill:#fdecea,stroke:#c62828,color:#4a0f0f;
-  class SRC,P,N done;
-  class C wip;
-  class E,IDX,SEARCH,RANK,CTX,LLM,ANS,Q todo;
+  class SRC,P,N,C,E done;
+  class IDX,SEARCH,CTX,LLM,ANS wip;
+  class RANK,Q todo;
 ```
 
 ## Status by stage
@@ -61,18 +62,24 @@ flowchart LR
 | 1 · Indexing | Parse PDF | ✅ done (Day 1) | `app/parsers/pdf.py` |
 | 1 · Indexing | Parse DOCX + format dispatch | ✅ done (Day 2) | `app/parsers/docx.py`, `app/parsers/__init__.py` |
 | 1 · Indexing | Normalize (NFKC, quotes, drops) | ✅ done (Day 2) | `app/preprocessing/text.py` |
-| 1 · Indexing | Chunk (fixed/recursive/structure-aware) | ⏳ next (Day 3) | `app/chunking/` |
-| 1 · Indexing | Embed + build index | 🔜 Day 4 | `app/embeddings/` |
+| 1 · Indexing | Chunk (fixed/recursive/structure-aware) | ✅ done (Day 3) | `app/chunking/` |
+| 1 · Indexing | Embed + build local index | ✅ done (Day 4) | `app/embeddings/`, `app/retrieval/local_index.py` |
 | 1 · Indexing | pgvector + Postgres FTS + RRF | 🔜 Day 11 | backend |
-| 2 · Retrieval | Hybrid search → rerank | 🔜 Day 4–7 | `app/retrieval/`, `app/reranking/` |
-| 3 · Augmentation | Context assembly | 🔜 Day 12 | `app/retrieval/` |
-| 4 · Generation | LLM + grounded answers + citations | 🔜 Day 12 | `app/generation/` |
+| 2 · Retrieval | Dense search + `AccessScope` | ✅ done (Day 4) | `app/retrieval/local_index.py` |
+| 2 · Retrieval | Gold set + Recall/MRR/nDCG | ✅ done (Day 6) | `app/evaluation/`, `data/eval/` |
+| 2 · Retrieval | Hybrid search → rerank | 🔜 Day 7–11 | `app/retrieval/`, `app/reranking/` |
+| 3 · Augmentation | Context assembly (numbered evidence) | ✅ baseline_v0 (Day 5) | `app/generation/prompt.py` |
+| 4 · Generation | LLM + grounded answers + citations | ✅ baseline_v0 (Day 5) | `app/generation/` |
 | — | Orchestration | 🔜 Day 12 | `app/graphs/` LangGraph |
 
 ## What finished work produces
 
-For every corpus file we can already emit a `ParsedDocument` (frozen Pydantic
+For every corpus file the pipeline emits a `ParsedDocument` (frozen Pydantic
 contract): page numbers are 1-based, blocks are typed (`title`, `heading`,
 `paragraph`, `list`, `table`, `header`, `footer`), headers/footers/TOC are
-excluded, and the text is Unicode-clean. That is the exact input the Day 3
-chunker will consume — crawled and verified, nothing is mocked.
+excluded, and the text is Unicode-clean.
+
+On top of that, the local baseline now produces deterministic structure chunks
+with page ranges and heading paths, a 384-d dense index, grounded answers with
+page-level citations, and a measured 30-question retrieval baseline
+(R@1 0.900, R@5 1.000). See `docs/evaluation.md`; nothing here is mocked.

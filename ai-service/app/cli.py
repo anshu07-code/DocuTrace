@@ -6,6 +6,7 @@ Run from ``ai-service/``::
     uv run python -m app.cli index data/raw/*.pdf --out data/index/corpus.npz
     uv run python -m app.cli search "password rules" --index data/index/corpus.npz
     uv run python -m app.cli ask "password rules" --index data/index/corpus.npz
+    uv run python -m app.cli eval --gold data/eval/gold_v1.jsonl
 
 The CLI is a debugging tool, not the production API. It reads and embeds real
 files so retrieval quality can be eyeballed before any backend exists.
@@ -22,6 +23,9 @@ from pathlib import Path
 
 from app.chunking.chunker import chunk_document
 from app.core.config import settings
+from app.evaluation.dataset import load_gold
+from app.evaluation.metrics import AggregateMetrics
+from app.evaluation.runner import evaluate, misses
 from app.generation.pipeline import answer_question
 from app.parsers import parse_document
 from app.preprocessing import normalize_document
@@ -202,6 +206,62 @@ def _run_ask(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_metrics(label: str, metrics: AggregateMetrics) -> None:
+    print(f"{label} (n={metrics.count})")
+    for k, value in metrics.recall_at_k.items():
+        print(f"  Recall@{k:<2}  {value:.3f}")
+    print(f"  MRR        {metrics.mrr:.3f}")
+    for k, value in metrics.ndcg_at_k.items():
+        print(f"  nDCG@{k:<2}   {value:.3f}")
+
+
+def _run_eval(args: argparse.Namespace) -> int:
+    try:
+        index = LocalIndex.load(args.index)
+        questions = load_gold(args.gold)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        report = evaluate(index, questions, k_values=tuple(args.k))
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"gold  : {args.gold} ({len(questions)} questions)")
+    print(f"index : {args.index} ({report.index_size} chunks)")
+    print("scope : allow_all (eval only)")
+    print()
+    _print_metrics("overall", report.overall)
+
+    print("\nby document")
+    recall_columns = "  ".join(f"R@{k}" for k in report.k_values)
+    print(f"  {'document':38} {'n':>3}  {recall_columns}  {'MRR':>5}  {'nDCG':>5}")
+    for document_id in sorted(report.by_document):
+        metrics = report.by_document[document_id]
+        recalls = "  ".join(f"{metrics.recall_at_k[k]:.3f}" for k in report.k_values)
+        ndcg = metrics.ndcg_at_k[max(report.k_values)]
+        print(f"  {document_id:38} {metrics.count:>3}  {recalls}  {metrics.mrr:.3f}  {ndcg:.3f}")
+
+    max_k = max(report.k_values)
+    failed = misses(report, max_k)
+    print(f"\nmisses at k={max_k}: {len(failed)}/{len(report.scores)}")
+    for score in failed:
+        question = score.question
+        if score.retrieved:
+            top = score.retrieved[0]
+            heading = " > ".join(top.heading_path) if top.heading_path else "(no heading)"
+            top_line = f"{top.document_id} p{top.page_start}-{top.page_end} [{heading}]"
+        else:
+            top_line = "no results"
+        print(f"  {question.id}: expected {question.document_id} p{list(question.pages)}")
+        print(f"      q: {question.question}")
+        print(f"      top1: {top_line}")
+
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="docutrace-ai",
@@ -305,6 +365,33 @@ def _build_parser() -> argparse.ArgumentParser:
         help="restrict evidence to a document id; repeatable",
     )
 
+    eval_command = commands.add_parser(
+        "eval",
+        help="run retrieval metrics against a gold question set",
+    )
+    eval_command.add_argument(
+        "--index",
+        type=Path,
+        default=settings.index_dir / "corpus.npz",
+        metavar="PATH",
+        help="index to load (default: data/index/corpus.npz)",
+    )
+    eval_command.add_argument(
+        "--gold",
+        type=Path,
+        default=Path("data/eval/gold_v1.jsonl"),
+        metavar="PATH",
+        help="gold JSONL (default: data/eval/gold_v1.jsonl)",
+    )
+    eval_command.add_argument(
+        "--k",
+        type=int,
+        nargs="+",
+        default=[1, 3, 5],
+        metavar="K",
+        help="recall and nDCG cutoffs (default: 1 3 5)",
+    )
+
     return parser
 
 
@@ -317,6 +404,7 @@ def main(argv: list[str] | None = None) -> int:
         "index": _run_index,
         "search": _run_search,
         "ask": _run_ask,
+        "eval": _run_eval,
     }
     handler = handlers.get(args.command)
     if handler is None:

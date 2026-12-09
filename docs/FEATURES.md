@@ -533,3 +533,5 @@ If all nine steps work, the project is defensible. Everything else is depth.
 | 2026-12-06 | AI service never authorizes; receives `AccessScope` | Single authority for permissions |
 | 2026-12-06 | Employee role = read + chat only in v1 | Smaller permission surface, no upload abuse path |
 | 2026-12-06 | SSE streaming included in v1 | Free-tier latency makes blank screens unacceptable |
+| 2026-12-10 | Gemini model: `gemini-3.5-flash-lite` | `gemini-2.5-flash` returns 404 for new keys; 3.5-flash-lite is available and sufficient for grounded v1 |
+| 2026-12-10 | Eval relevance = document + page + section (page-only fallback) | Stops unrelated chunks on the same page from counting as hits; fallback keeps fixed/recursive chunking comparable |
