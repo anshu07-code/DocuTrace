@@ -8,8 +8,9 @@ Not a chatbot with uploads attached — a knowledge system with a retrieval engi
 
 ## Status
 
-**Stage 1 — indexing.** Parsing, preprocessing, chunking, embeddings.
-The frozen v1 scope is in [`docs/FEATURES.md`](docs/FEATURES.md).
+**Stage 2 — retrieval.** Parsing, preprocessing, chunking, embeddings, dense/keyword/hybrid
+retrieval, reranking, and a CI retrieval gate. The frozen v1 scope is in
+[`docs/FEATURES.md`](docs/FEATURES.md).
 
 ## Architecture
 
@@ -44,6 +45,8 @@ scripts/          dev utilities
 cd ai-service
 uv sync
 uv run python -m app.cli --help
+uv run python -m app.cli eval --gold data/eval/gold_v2.jsonl --rerank
+uv run python scripts/check_eval_gate.py
 ```
 
 ## Build order
@@ -54,4 +57,6 @@ retrieval → LangGraph → BullMQ → frontend → security hardening and evalu
 ## Docs
 
 - [`docs/FEATURES.md`](docs/FEATURES.md) — modules, acceptance criteria, decision record
+- [`docs/evaluation.md`](docs/evaluation.md) — gold sets, metrics, dense/keyword/hybrid results, gate
+- [`docs/reranking.md`](docs/reranking.md) — cross-encoder method, depth decision, latency
 - [`docs/experiments.md`](docs/experiments.md) — every measured result

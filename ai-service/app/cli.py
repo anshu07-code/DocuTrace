@@ -6,8 +6,9 @@ Run from ``ai-service/``::
     uv run python -m app.cli index data/raw/*.pdf --out data/index/corpus.npz
     uv run python -m app.cli search "password rules" --index data/index/corpus.npz
     uv run python -m app.cli ask "password rules" --index data/index/corpus.npz
-    uv run python -m app.cli eval --gold data/eval/gold_v1.jsonl
-    uv run python -m app.cli eval --rerank --gold data/eval/gold_v1.jsonl
+    uv run python -m app.cli eval --gold data/eval/gold_v2.jsonl
+    uv run python -m app.cli eval --rerank --gold data/eval/gold_v2.jsonl
+    uv run python -m app.cli eval --hybrid --rerank --gold data/eval/gold_v2.jsonl
 
 The CLI is a debugging tool, not the production API. It reads and embeds real
 files so retrieval quality can be eyeballed before any backend exists.
@@ -31,6 +32,8 @@ from app.generation.pipeline import answer_question
 from app.parsers import parse_document
 from app.preprocessing import normalize_document
 from app.reranking.reranker import CrossEncoderReranker, RerankedIndex
+from app.retrieval.hybrid import HybridIndex
+from app.retrieval.keyword_index import KeywordIndex
 from app.retrieval.local_index import LocalIndex
 from app.schemas import AccessScope, Chunk, ParsedDocument
 
@@ -146,28 +149,71 @@ def _scope_from_args(args: argparse.Namespace) -> AccessScope:
     return AccessScope(tenant_id="cli", user_id="dev", allow_all=True)
 
 
+def _add_retrieval_args(command: argparse.ArgumentParser) -> None:
+    mode = command.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--keyword",
+        action="store_true",
+        help="BM25 keyword retrieval only (local stand-in for Postgres FTS)",
+    )
+    mode.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="dense + BM25 candidates fused with reciprocal rank fusion",
+    )
+
+
 def _add_rerank_args(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         "--rerank",
         action="store_true",
-        help="rerank dense candidates with the cross-encoder",
+        help="rerank the selected candidate pool with the cross-encoder",
     )
     command.add_argument(
         "--candidate-k",
         type=int,
-        default=settings.rerank_candidate_k,
+        default=None,
         metavar="N",
-        help=f"dense candidates to rerank (default: {settings.rerank_candidate_k})",
+        help=(
+            "candidates to rerank "
+            f"(default: {settings.rerank_candidate_k} dense/keyword, "
+            f"{settings.hybrid_candidate_k} hybrid)"
+        ),
     )
+
+
+def _effective_rerank_depth(args: argparse.Namespace) -> int:
+    if args.candidate_k is not None:
+        return args.candidate_k
+    if args.hybrid:
+        return settings.hybrid_candidate_k
+    return settings.rerank_candidate_k
 
 
 def _index_for_search(
     index: LocalIndex,
     args: argparse.Namespace,
-) -> LocalIndex | RerankedIndex:
+) -> LocalIndex | KeywordIndex | HybridIndex | RerankedIndex:
+    base: LocalIndex | KeywordIndex | HybridIndex = index
+    if args.keyword:
+        base = KeywordIndex(index.chunks)
+    elif args.hybrid:
+        base = HybridIndex(
+            index,
+            KeywordIndex(index.chunks),
+            dense_k=settings.hybrid_dense_k,
+            keyword_k=settings.hybrid_keyword_k,
+            candidate_k=settings.hybrid_candidate_k,
+            rrf_k=settings.hybrid_rrf_k,
+        )
+
     if not args.rerank:
-        return index
-    return RerankedIndex(index, CrossEncoderReranker(), candidate_k=args.candidate_k)
+        return base
+    return RerankedIndex(
+        base,
+        CrossEncoderReranker(),
+        candidate_k=_effective_rerank_depth(args),
+    )
 
 
 def _run_search(args: argparse.Namespace) -> int:
@@ -184,7 +230,7 @@ def _run_search(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     if args.rerank:
-        print(f"rerank: {settings.reranker_model} (candidates={args.candidate_k})")
+        print(f"rerank: {settings.reranker_model} (candidates={_effective_rerank_depth(args)})")
 
     hits = search_index.search(args.query, scope, top_k=args.top_k)
     if not hits:
@@ -220,7 +266,7 @@ def _run_ask(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     if args.rerank:
-        print(f"rerank: {settings.reranker_model} (candidates={args.candidate_k})")
+        print(f"rerank: {settings.reranker_model} (candidates={_effective_rerank_depth(args)})")
     try:
         result = answer_question(search_index, args.question, scope, top_k=args.top_k)
     except Exception as exc:  # CLI boundary: show a clean error, not a traceback
@@ -276,10 +322,17 @@ def _run_eval(args: argparse.Namespace) -> int:
 
     rerank_label = "off"
     if args.rerank:
-        rerank_label = f"{settings.reranker_model} (candidates={args.candidate_k})"
+        rerank_label = f"{settings.reranker_model} (candidates={_effective_rerank_depth(args)})"
+    if args.keyword:
+        retrieval_label = "keyword (BM25)"
+    elif args.hybrid:
+        retrieval_label = "hybrid (dense + BM25 -> RRF)"
+    else:
+        retrieval_label = "dense"
 
     print(f"gold  : {args.gold} ({len(questions)} questions)")
     print(f"index : {args.index} ({report.index_size} chunks)")
+    print(f"retrieval: {retrieval_label}")
     print(f"rerank: {rerank_label}")
     print("scope : allow_all (eval only)")
     print()
@@ -371,7 +424,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="skip table detection while parsing",
     )
 
-    search_command = commands.add_parser("search", help="load an index and run one dense query")
+    search_command = commands.add_parser(
+        "search", help="load an index and run one dense, keyword, or hybrid query"
+    )
     search_command.add_argument("query", type=str, help="natural-language question")
     search_command.add_argument(
         "--index",
@@ -388,6 +443,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="DOC_ID",
         help="restrict search to a document id; repeatable",
     )
+    _add_retrieval_args(search_command)
     _add_rerank_args(search_command)
 
     ask_command = commands.add_parser(
@@ -415,6 +471,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="DOC_ID",
         help="restrict evidence to a document id; repeatable",
     )
+    _add_retrieval_args(ask_command)
     _add_rerank_args(ask_command)
 
     eval_command = commands.add_parser(
@@ -431,9 +488,9 @@ def _build_parser() -> argparse.ArgumentParser:
     eval_command.add_argument(
         "--gold",
         type=Path,
-        default=Path("data/eval/gold_v1.jsonl"),
+        default=Path("data/eval/gold_v2.jsonl"),
         metavar="PATH",
-        help="gold JSONL (default: data/eval/gold_v1.jsonl)",
+        help="gold JSONL (default: data/eval/gold_v2.jsonl)",
     )
     eval_command.add_argument(
         "--k",
@@ -443,6 +500,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="K",
         help="recall and nDCG cutoffs (default: 1 3 5)",
     )
+    _add_retrieval_args(eval_command)
     _add_rerank_args(eval_command)
 
     return parser

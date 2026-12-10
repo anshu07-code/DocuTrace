@@ -64,7 +64,12 @@ def is_relevant(hit: RetrievedChunk, question: GoldQuestion) -> bool:
 
 
 def relevant_ranks(hits: Sequence[RetrievedChunk], question: GoldQuestion) -> tuple[int, ...]:
-    """Return the rank of the first hit covering each still-uncovered gold page."""
+    """Return one rank per gold page: the first hit that covers that page.
+
+    A single chunk can span several gold pages. It credits every still-uncovered
+    page it covers at the same rank, so page-level recall and nDCG do not depend
+    on whether one chunk or several chunks happened to cover the answer.
+    """
     remaining = set(question.pages)
     ranks: list[int] = []
 
@@ -73,7 +78,7 @@ def relevant_ranks(hits: Sequence[RetrievedChunk], question: GoldQuestion) -> tu
             continue
         covered = remaining.intersection(range(hit.page_start, hit.page_end + 1))
         if covered:
-            ranks.append(position)
+            ranks.extend([position] * len(covered))
             remaining -= covered
 
     return tuple(ranks)
@@ -95,15 +100,30 @@ def reciprocal_rank(ranks: Sequence[int]) -> float:
 
 
 def ndcg_at_k(ranks: Sequence[int], num_relevant: int, k: int) -> float:
-    """Binary-gain nDCG@k over page-level relevance."""
+    """Binary-gain nDCG@k over page-level relevance.
+
+    ``ranks`` holds one rank per found gold page. Pages first covered by the
+    same hit share a rank; that hit contributes a gain equal to the number of
+    new pages it covers. Missing pages are added to the ideal ranking as gain-1
+    items, which keeps nDCG in ``[0, 1]`` even when one chunk spans several
+    gold pages.
+    """
     if k <= 0:
         raise ValueError("k must be positive")
     if num_relevant <= 0:
         raise ValueError("num_relevant must be positive")
 
-    dcg = math.fsum(1.0 / math.log2(rank + 1) for rank in ranks if rank <= k)
+    gains_by_rank: dict[int, int] = {}
+    for rank in ranks:
+        gains_by_rank[rank] = gains_by_rank.get(rank, 0) + 1
+
+    dcg = math.fsum(gain / math.log2(rank + 1) for rank, gain in gains_by_rank.items() if rank <= k)
+
+    gains = list(gains_by_rank.values())
+    gains.extend([1] * (num_relevant - len(ranks)))
+    ideal_gains = sorted(gains, reverse=True)[: min(num_relevant, k)]
     ideal = math.fsum(
-        1.0 / math.log2(position + 1) for position in range(1, min(num_relevant, k) + 1)
+        gain / math.log2(position + 1) for position, gain in enumerate(ideal_gains, start=1)
     )
     return dcg / ideal
 

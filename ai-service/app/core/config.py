@@ -39,9 +39,15 @@ class Settings(BaseSettings):
 
     # --- Reranking --------------------------------------------------------
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-    rerank_candidate_k: int = Field(default=20, gt=0)
+    rerank_candidate_k: int = Field(default=10, gt=0)
     rerank_batch_size: int = Field(default=16, gt=0)
     rerank_max_length: int = Field(default=512, gt=0)
+
+    # --- Hybrid retrieval (Day 9a) ----------------------------------------
+    hybrid_dense_k: int = Field(default=30, gt=0)
+    hybrid_keyword_k: int = Field(default=30, gt=0)
+    hybrid_candidate_k: int = Field(default=40, gt=0)
+    hybrid_rrf_k: int = Field(default=60, gt=0)
 
     # --- Chunking (tokens, counted with the embedding tokenizer) ----------
     chunk_target_tokens: int = Field(default=400, gt=0)

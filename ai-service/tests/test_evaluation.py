@@ -91,6 +91,24 @@ def _write_lines(path: Path, *lines: str) -> Path:
     return path
 
 
+def test_gold_v2_is_additive_and_balanced() -> None:
+    data_dir = Path(__file__).resolve().parents[1] / "data" / "eval"
+    v1_lines = (data_dir / "gold_v1.jsonl").read_text(encoding="utf-8").splitlines()
+    v2_lines = (data_dir / "gold_v2.jsonl").read_text(encoding="utf-8").splitlines()
+
+    assert len(v1_lines) == 30
+    assert len(v2_lines) == 50
+    assert v2_lines[: len(v1_lines)] == v1_lines
+
+    questions = load_gold(data_dir / "gold_v2.jsonl")
+    assert len(questions) == 50
+    counts: dict[str, int] = {}
+    for question in questions:
+        counts[question.document_id] = counts.get(question.document_id, 0) + 1
+    assert set(counts.values()) == {10}
+    assert len(counts) == 5
+
+
 def test_load_gold_reads_jsonl_and_normalises(tmp_path: Path) -> None:
     path = _write_lines(
         tmp_path / "gold.jsonl",
@@ -180,6 +198,22 @@ def test_relevant_ranks_finds_each_gold_page_once() -> None:
     ]
 
     assert relevant_ranks(hits, question) == (1, 2)
+
+
+def test_relevant_ranks_credits_all_pages_covered_by_one_hit() -> None:
+    question = _question(pages=(5, 6))
+    hits = [
+        _hit(chunk_id="c1", page_start=5, page_end=6, rank=1),
+        _hit(chunk_id="c2", page_start=6, rank=2),
+    ]
+
+    assert relevant_ranks(hits, question) == (1, 1)
+
+
+def test_ndcg_credits_pages_grouped_under_one_hit() -> None:
+    assert ndcg_at_k((1, 1), 2, 5) == pytest.approx(1.0)
+    assert ndcg_at_k((1, 2), 2, 5) == pytest.approx(1.0)
+    assert ndcg_at_k((2, 2), 2, 5) == pytest.approx(1 / math.log2(3))
 
 
 def test_metrics_perfect_rank_one() -> None:

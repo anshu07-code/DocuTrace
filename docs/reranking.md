@@ -1,7 +1,6 @@
-# Cross-encoder reranking — Day 7
+# Cross-encoder reranking — Days 7–9a
 
-**Status:** measured 2026-12-10 · 30 gold questions · 5 documents · dense retrieval +
-`cross-encoder/ms-marco-MiniLM-L-6-v2` on CPU.
+**Status:** measured 2026-12-10 · 30-question `gold_v1` + 50-question `gold_v2` · 5 documents · dense retrieval + `cross-encoder/ms-marco-MiniLM-L-6-v2` on CPU.
 
 Day 7 adds a second retrieval stage. Dense search is fast and good at finding the right
 *document/section*; a cross-encoder reads the query and each candidate chunk **together**
@@ -35,7 +34,7 @@ Important properties:
 | Setting | Value |
 |---|---|
 | Model | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
-| Candidate depth | `rerank_candidate_k` = 20 (CLI `--candidate-k`) |
+| Candidate depth | `rerank_candidate_k` = 10 (CLI `--candidate-k`; hybrid rerank uses 40) |
 | Batch size | `rerank_batch_size` = 16 |
 | Max sequence length | `rerank_max_length` = 512 |
 | Device | CPU |
@@ -52,8 +51,17 @@ composite retrieval-config hash. That is a deliberate, visible gap — not a sil
 cd ai-service
 uv run python -m app.cli eval `
   --index data/index/corpus.npz `
-  --gold data/eval/gold_v1.jsonl `
+  --gold data/eval/gold_v2.jsonl `
   --rerank
+```
+
+Depth 10 is the default. Depth 20 remains available for comparison:
+
+```powershell
+uv run python -m app.cli eval `
+  --index data/index/corpus.npz `
+  --gold data/eval/gold_v2.jsonl `
+  --rerank --candidate-k 20
 ```
 
 `search` and `ask` accept the same flags:
@@ -91,6 +99,39 @@ useful evidence upward even when the first result stayed wrong.
 Only Bristol changed at the document level: R@3 0.875 → 1.000, MRR 0.906 → 0.938,
 nDCG@5 0.929 → 0.954. Other document scores are unchanged. **Misses at k=5: 0/30.**
 
+## Day 9a: 50-question re-measure
+
+The expanded `gold_v2` set changes the depth decision. Depth 10 now wins on quality, not
+just latency:
+
+| Run (n = 50) | R@1 | R@3 | R@5 | MRR | nDCG@5 | p50 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| dense `baseline_v0` | 0.860 | 0.960 | 1.000 | 0.919 | 0.939 | 20 |
+| dense + rerank, depth 10 **(default)** | **0.880** | **1.000** | **1.000** | **0.937** | **0.953** | 622 |
+| dense + rerank, depth 20 | 0.880 | 0.980 | 0.980 | 0.930 | 0.943 | 1165 |
+| hybrid RRF 30 + 30 → 40, no rerank | 0.890 | 0.930 | 0.930 | 0.920 | 0.920 | 22 |
+| hybrid RRF → rerank, depth 40 | 0.880 | 0.980 | 0.980 | 0.930 | 0.943 | 2260 |
+
+Depth 10 is the only config with R@3 and R@5 both 1.000. It also improves R@1
+(0.860 → 0.880), MRR (0.919 → 0.937), and nDCG@5 (0.939 → 0.953) over dense, at 622 ms
+warm CPU. The default was changed from 20 to 10 with a dated decision record in
+`docs/FEATURES.md`. Depth 20 stays available via `--candidate-k 20`.
+
+### Why depth 20 regressed on `bristol-10`
+
+`bristol-10` asks whether a laptop broken abroad can be replaced and claimed back.
+Dense ranks the correct “outside of country” chunk 5th. At depth 20, the reranker promotes
+a generic *IT equipment and phones* chunk to rank 1 (logit −2.10), while the correct
+chunk falls to rank 7 (logit −7.06), outside the top 5. At depth 10, the generic chunk
+and correct chunk are still present, but the extra generic distractors from ranks 11–20
+are gone; the correct chunk lands at rank 3. This is a **pool-composition effect**, not
+evidence that depth 10 reads better prose. It is also why recall depth remains a measured
+config knob, not a universal “bigger is better” setting.
+
+Hybrid + rerank (40) ties depth 20 exactly: R@5 0.980, MRR 0.930, nDCG@5 0.943. On
+`corpus-v1`, keyword fusion adds no benefit after reranking because fused NIST/Attention
+text weakens BM25. Revisit after the parser/corpus-v2 fix.
+
 ## Rank-1 analysis: fixed one, broke one
 
 Baseline rank-1 misses: `bristol-05`, `nist-02`, `attention-01` (27/30 correct).
@@ -125,20 +166,43 @@ Reranked rank-1 misses: `bristol-05`, `nist-05`, `attention-01` (still 27/30 cor
 Net: reranking improves the *worst-case position* of the right evidence (R@3 100%), but the
 30-question set is too small and too extraction-noisy to claim a top-1 win.
 
+### Day 9a rank-1 check (n = 50)
+
+Dense has 7 rank-1 misses; rerank depth 10 has 6. The reranker fixes `nist-02`,
+`strathclyde-07`, `attention-06`, and `attention-08`, but introduces `nist-05`,
+`nist-09`, and `attention-09` while keeping `bristol-05`, `attention-01`, and
+`bristol-10`.
+
+- `nist-05` is the fused text case: the cross-sectoral profiles chunk outranks the
+  use-case profiles chunk; both are in the same section.
+- `nist-09` ranks the parent `5. AI RMF Core` chunk first; the strict section check
+  rejects it as a rank-1 hit, while the `5.1 Govern` child is still in the top 3.
+- `attention-09` ranks *3.2.3 Applications of Attention* above *3.5 Positional Encoding*;
+  both discuss position/order, and fused text weakens the distinction.
+- `bristol-10` is the pool-composition case described above: depth 10 keeps the correct
+  page in the top 3, but the generic IT chunk still wins rank 1.
+
+Reranking still improves the aggregate: R@3 0.960 → 1.000, R@5 1.000 → 1.000, MRR
+0.919 → 0.937, nDCG@5 0.939 → 0.953. The remaining misses are semantic/fine-grained, not
+wrong-document failures.
+
 ## Latency
 
-Warm, same process, 30 queries, CPU, batch 16, after model load:
+Warm, same process, 50 queries, CPU, batch 16, after model load:
 
-| Stage | Candidate depth | p50 | p95 |
-|---|---:|---:|---:|
-| dense only | — | 26 ms | 42 ms |
-| dense + rerank | 10 | 725 ms | 814 ms |
-| dense + rerank | 20 | 1300 ms | 1404 ms |
+| Stage | Candidate depth | p50 |
+|---|---:|---:|
+| dense only | — | 20 ms |
+| BM25 keyword only | — | 0.7 ms |
+| hybrid RRF, no rerank | 30 + 30 → 40 | 22 ms |
+| dense + rerank | 10 | 622 ms |
+| dense + rerank | 20 | 1165 ms |
+| hybrid + rerank | 40 | 2260 ms |
 
-Reranking is roughly 25–50× the dense stage. Depth 10 and depth 20 produced identical
-retrieval metrics on this gold set, because every correct chunk is already in the dense
-top 5. The default stays at 20 for safety as the gold set grows; `--candidate-k 10` is the
-free-tier latency option. Do not tune this on 30 questions alone.
+Reranking is roughly 30–100× the dense stage. On `gold_v2`, depth 10 is both faster and
+better than depth 20; the earlier “default 20 for safety” rationale was based on the
+30-question set, where every correct chunk was already in the dense top 5 and the
+depths tied. The larger set exposed the distractor effect above.
 
 ## What this proves — and what it does not
 
@@ -146,17 +210,21 @@ free-tier latency option. Do not tune this on 30 questions alone.
 
 - Dense candidates → cross-encoder → top-k works end-to-end with scope enforcement before
   reranking.
-- The correct page is in the top 3 for all 30 questions; nDCG@5 improves from 0.956 to 0.963.
+- On `gold_v1` (30), the correct page is in the top 3 for all questions and nDCG@5
+  improves 0.956 → 0.963.
+- On `gold_v2` (50), depth 10 puts every gold page in the top 3, with R@1 0.880,
+  MRR 0.937, and nDCG@5 0.953.
 - The reranker is deterministic and offline; no Gemini call is involved in the eval.
 - The latency cost is measured, not guessed.
 
 **Does not prove**
 
-- Production quality: 30 questions written from the chunks; 5 documents.
+- Production quality: 50 questions written from the chunks; 5 documents.
 - Answer correctness or citation faithfulness (`ask --rerank` is wired but not scored).
 - That MS MARCO MiniLM is the best model for policy text; changing the model needs a dated
   decision record and a new experiment row.
-- That depth 10 is safe for a larger corpus; it merely ties on v1.
+- That depth 10 is universally safe; it wins on this corpus/gold set, and depth remains a
+  measured knob. Hybrid rerank keeps a 40-candidate pool per the v1 architecture target.
 
 ## Known data-quality issue
 
@@ -170,18 +238,22 @@ labels must not be relabeled to hide it.
 ```powershell
 cd ai-service
 uv run python -m app.cli eval --index data/index/corpus.npz `
-  --gold data/eval/gold_v1.jsonl --rerank
+  --gold data/eval/gold_v2.jsonl --rerank
 uv run python -m app.cli eval --index data/index/corpus.npz `
-  --gold data/eval/gold_v1.jsonl --rerank --candidate-k 10
+  --gold data/eval/gold_v2.jsonl --rerank --candidate-k 20
+uv run python -m app.cli eval --index data/index/corpus.npz `
+  --gold data/eval/gold_v2.jsonl --hybrid --rerank
 uv run pytest tests/test_reranking.py -q
 ```
 
-Expected: 30 questions, R@1 0.900 / R@3 1.000 / R@5 1.000, 15 reranking tests passing.
+Expected: 50 questions; depth 10 R@1 0.880 / R@3 1.000 / R@5 1.000; depth 20 R@5 0.980;
+gate and reranking tests pass.
 
 ## Next
 
-- **Day 9a:** expand the gold set to 50; re-measure dense vs rerank; add keyword/hybrid rows.
-- **Day 11:** replace `.npz` with pgvector + Postgres FTS + RRF; rerank after RRF over a
-  larger candidate pool (spec target 40 → 8).
-- Fix missing-space extraction before keyword/BM25; re-run and add a new row.
-- Keep `baseline_v0` and this row forever; never edit a measured row.
+- **Parser/corpus-v2:** fix missing-space extraction, rebuild the index, then re-run this
+  same 50-question set. The reranker’s fused-text failures (`nist-05`, `attention-09`) are
+  expected to change.
+- **Day 11:** replace `.npz` with pgvector + Postgres FTS + RRF; rerank after RRF over the
+  spec target 40 → 8.
+- Keep `baseline_v0` and Day 7/9a rows forever; never edit a measured row.

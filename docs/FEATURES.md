@@ -486,7 +486,7 @@ AI-first, because retrieval quality is the risk. Numbers map to the original roa
 | 3a | Parsing, normalization, chunking (fixed/recursive/structure) | Chunk stats + determinism tests pass |
 | 4a | bge embeddings, local index, dense search | 10 eyeball queries return the right chunk |
 | 5a | `baseline_v0`: join chunks, top-4, Gemini, plain answer | One command answers a question end-to-end |
-| 9a | 20→50 gold questions, retrieval metrics table | Numbers for dense vs dense+rerank |
+| 9a | 20→50 gold questions, retrieval metrics table, CI gate | Numbers for dense vs keyword vs hybrid vs rerank; gate passes |
 | 1 | Express, Prisma, auth, orgs, RBAC | Cross-tenant test suite green |
 | 2 | Documents, storage, collections, versions, status | Upload → indexed → visible in v1 API |
 | 3b/4b | pgvector store behind `ChunkStore`, Postgres FTS, RRF | Eval table reproduced on pgvector |
@@ -536,3 +536,4 @@ If all nine steps work, the project is defensible. Everything else is depth.
 | 2026-12-10 | Gemini model: `gemini-3.5-flash-lite` | `gemini-2.5-flash` returns 404 for new keys; 3.5-flash-lite is available and sufficient for grounded v1 |
 | 2026-12-10 | Eval relevance = document + page + section (page-only fallback) | Stops unrelated chunks on the same page from counting as hits; fallback keeps fixed/recursive chunking comparable |
 | 2026-12-10 | Rerank candidate depth 20 on local CPU (depth 10 measured as latency option) | All v1 gold evidence is already in dense top 5, so 10 and 20 tie on quality; default 20 leaves room as the gold set grows; final hybrid target remains 40→8 |
+| 2026-12-10 | Rerank candidate depth 10 is the default on `gold_v2` | On 50 questions, depth 10 beat depth 20 on R@3/R@5 (1.000 vs 0.980), MRR (0.937 vs 0.930), nDCG@5 (0.953 vs 0.943) and is faster; depth 20 stays available with `--candidate-k 20`; hybrid rerank keeps its 40-candidate pool |
