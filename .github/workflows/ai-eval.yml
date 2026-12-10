@@ -43,7 +43,7 @@ jobs:
       - name: Unit tests
         run: uv run pytest -q
 
-      - name: Build corpus-v1 index from committed PDFs
+      - name: Build corpus-v2 index from committed PDFs
         run: uv run python -m app.cli index data/raw/*.pdf --out data/index/corpus.npz
 
       - name: Retrieval regression gate

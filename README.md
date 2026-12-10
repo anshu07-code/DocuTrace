@@ -45,7 +45,7 @@ scripts/          dev utilities
 cd ai-service
 uv sync
 uv run python -m app.cli --help
-uv run python -m app.cli eval --gold data/eval/gold_v2.jsonl --rerank
+uv run python -m app.cli eval --gold data/eval/gold_v3.jsonl --rerank
 uv run python scripts/check_eval_gate.py
 ```
 

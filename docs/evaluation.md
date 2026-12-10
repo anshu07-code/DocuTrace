@@ -1,24 +1,26 @@
-# Retrieval evaluation — baseline_v0 → gold_v2 (Day 9a)
+# Retrieval evaluation — baseline_v0 → corpus-v2 (Day 9a + parser fix)
 
-**Status:** measured 2026-12-10 · `gold_v1` 30 questions (frozen) + `gold_v2` 50 questions · 5 documents · dense, BM25 keyword, hybrid RRF, and rerank rows.
+**Status:** measured 2026-12-10 · `gold_v1` 30 questions (frozen) + `gold_v2` 50 (historical) + `gold_v3` 50 (canonical) · 5 documents · corpus-v1 historical + corpus-v2 current · dense, BM25 keyword, hybrid RRF, and rerank rows.
 
 DocuTrace is judged by whether the **right page** is retrieved, not by how fluent the
 answer sounds. Day 6 froze `baseline_v0`; it is kept forever so later changes are
 compared against numbers instead of intuition. Day 9a adds a larger gold set and the
-first keyword/hybrid rows.
+first keyword/hybrid rows. A same-day parser fix then rebuilt the corpus as `corpus-v2`;
+those results are the current baseline, while every `corpus-v1` row is preserved.
 
 ## Corpus and index
 
 | Item | Value |
 |---|---|
 | Documents | 5 public PDFs, 167 pages |
-| Chunks | 264 structure chunks (400 target / 480 max / 80 overlap) |
+| Chunks | 254 structure chunks in `corpus-v2` (400 target / 480 max / 80 overlap); 264 in historical `corpus-v1` |
 | Embeddings | `BAAI/bge-small-en-v1.5`, 384-d, L2-normalized |
 | Query prefix | BGE retrieval prefix on queries only |
-| Index | `ai-service/data/index/corpus.npz` (gitignored, reproducible) |
+| Index | `ai-service/data/index/corpus.npz` = `corpus-v2` (gitignored, reproducible); `corpus_v1.npz` is preserved locally for historical rows when present |
 | Search | exact cosine, scope-filtered before ranking |
-| Corpus version | `corpus-v1` (same processed/indexed snapshot for every row below) |
+| Corpus version | `corpus-v2` current; `corpus-v1` rows kept historical and never edited |
 | Dense config hash | `f2c166b7505d` |
+| Canonical gold | `gold_v3.jsonl` (50 questions); `gold_v1` / `gold_v2` frozen |
 
 ```powershell
 cd ai-service
@@ -28,6 +30,10 @@ uv run python -m app.cli index data/raw/attention_is_all_you_need.pdf `
   data/raw/staff_handbook_borders.pdf `
   data/raw/travel_expenses_bristol.pdf --out data/index/corpus.npz
 ```
+
+The current parser builds `corpus-v2` (254 chunks). Historical `corpus-v1` rows used the
+pre-fix parser; their index artifact is not committed, but `data/index/corpus_v1.npz` is
+preserved locally when present. Reproduce those rows from the commit that produced them.
 
 ## Gold set v1 (frozen)
 
@@ -90,6 +96,25 @@ page boundary. See the metric note below.
 Treat this as an optimistic benchmark, not an estimate of production quality. The target
 is 50–100 questions; generation metrics and adversarial questions remain open.
 
+## Gold set v3 (corpus-v2 canonical section)
+
+File: `ai-service/data/eval/gold_v3.jsonl` — the same **50 questions** as `gold_v2`,
+10 per document. It is byte-identical to `gold_v2` except for one line:
+`strathclyde-05` uses the correctly spaced heading `5. Non-compliance` instead of the
+fused `5.Non-compliance`.
+
+Why the bump: `gold_v2` was authored against `corpus-v1`, where the parser had fused the
+heading. The whitespace fix produces the canonical text, so keeping the old section string
+would mark the correct chunk as irrelevant for that one question. The question, document,
+pages, answer, and tags are unchanged; no semantic relabelling occurred.
+
+- `gold_v1` and `gold_v2` stay byte-identical forever.
+- `gold_v3` is the canonical set for `corpus-v2` and later.
+- `strathclyde-05` is one of the original 30 questions, so `gold_v1` cannot be reused
+  unchanged as the canonical corpus-v2 benchmark; the v1 file itself remains frozen.
+- A unit test asserts that exactly one line differs and that the difference is only that
+  section string.
+
 ## Relevance judgement
 
 A retrieved chunk is relevant when **all** of these hold:
@@ -139,8 +164,10 @@ Regression tests cover both the duplicate-rank recall case and the bounded nDCG 
 
 ## Retrieval configurations
 
-All rows use `corpus-v1` / dense config `f2c166b7505d`. Rerank rows add explicit
-cross-encoder parameters; no composite retrieval hash exists yet.
+Rows are split by corpus/gold version: the first block is historical `corpus-v1` +
+`gold_v2`; the second is current `corpus-v2` + `gold_v3`. Both use dense config
+`f2c166b7505d`; rerank rows add explicit cross-encoder parameters, and no composite
+retrieval hash exists yet.
 
 | Config | Parameters |
 |---|---|
@@ -171,7 +198,7 @@ cross-encoder parameters; no composite retrieval hash exists yet.
 
 **Misses at k=5: 0/30.** Every gold page is somewhere in the top 5.
 
-## Results — gold_v2 (n = 50)
+## Results — corpus-v1 + gold_v2 (historical, n = 50)
 
 | Config | R@1 | R@3 | R@5 | MRR | nDCG@5 |
 |---|---:|---:|---:|---:|---:|
@@ -183,7 +210,7 @@ cross-encoder parameters; no composite retrieval hash exists yet.
 | hybrid + rerank, depth 40 | 0.880 | 0.980 | 0.980 | 0.930 | 0.943 |
 | hybrid + rerank, depth 10 | 0.860 | 0.950 | 0.950 | 0.910 | 0.918 |
 
-**What wins:** dense + rerank at depth 10. It is the only configuration with R@3 and
+**What wins (historical):** dense + rerank at depth 10. It is the only configuration with R@3 and
 R@5 both 1.000, and it also improves R@1 (0.860 → 0.880), MRR, and nDCG@5 over dense.
 The hybrid row has the best R@1 but loses R@3/R@5; keyword-only is clearly weaker.
 Depth 20 and hybrid+rerank-40 tie at R@5 0.980, below depth 10.
@@ -191,7 +218,7 @@ Depth 20 and hybrid+rerank-40 tie at R@5 0.980, below depth 10.
 **Misses at k=5:** dense 0/50; dense+rerank depth 10 **0/50**; keyword 4/50; hybrid 4/50;
 hybrid+rerank 1/50 (`bristol-10`).
 
-### Dense, by document (n = 50)
+### Dense, by document (corpus-v1, n = 50)
 
 | Document | n | R@1 | R@3 | R@5 | MRR | nDCG@5 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -201,7 +228,7 @@ hybrid+rerank 1/50 (`bristol-10`).
 | `staff_handbook_borders` | 10 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
 | `travel_expenses_bristol` | 10 | 0.800 | 0.800 | 1.000 | 0.845 | 0.882 |
 
-### Dense + rerank depth 10, by document (n = 50)
+### Dense + rerank depth 10, by document (corpus-v1, n = 50)
 
 | Document | n | R@1 | R@3 | R@5 | MRR | nDCG@5 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -211,7 +238,7 @@ hybrid+rerank 1/50 (`bristol-10`).
 | `staff_handbook_borders` | 10 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
 | `travel_expenses_bristol` | 10 | 0.800 | 1.000 | 1.000 | 0.883 | 0.913 |
 
-## Rank-1 analysis (gold_v2)
+## Rank-1 analysis (corpus-v1, gold_v2)
 
 Dense misses top-1 on 7/50; dense+rerank depth 10 misses on 6/50. The patterns are
 mostly fine-grained distinctions inside a document, not wrong-document retrieval:
@@ -230,26 +257,115 @@ mostly fine-grained distinctions inside a document, not wrong-document retrieval
 - **`nist-09` — GOVERN** ranks the parent `5. AI RMF Core` chunk first; the strict section
   check does not count it, but the `5.1 Govern` child is in the top 3, so R@3 remains 1.0.
 
+## Results — corpus-v2 + gold_v3 (current, n = 50)
+
+`corpus-v2` fixes the missing-space extraction: 254 chunks instead of 264, canonical
+heads such as `5. Non-compliance`, and normal word boundaries for BM25 and the
+cross-encoder.
+
+| Config | R@1 | R@3 | R@5 | MRR | nDCG@5 |
+|---|---:|---:|---:|---:|---:|
+| dense `baseline_v0` | **0.900** | 0.940 | 0.980 | 0.929 | 0.942 |
+| keyword (BM25) | 0.790 | 0.930 | 0.950 | 0.871 | 0.886 |
+| hybrid (RRF 30 + 30 → 40) | 0.890 | 0.950 | 0.960 | 0.930 | 0.935 |
+| **dense + rerank, depth 10 (default)** | **0.900** | **1.000** | **1.000** | **0.947** | **0.960** |
+| dense + rerank, depth 20 | **0.900** | 0.980 | 0.980 | 0.940 | 0.950 |
+| hybrid + rerank, depth 40 | **0.900** | 0.980 | 0.980 | 0.940 | 0.950 |
+
+**What wins:** dense + rerank at depth 10 remains the only configuration with R@3 and
+R@5 both 1.000. It also has the best MRR (0.947) and nDCG@5 (0.960). The parser fix
+raises dense R@1 from 0.860 to 0.900, but dense R@5 slips from 1.000 to 0.980 because of
+one `attention-08` miss; reranking recovers it. Depth 20 and hybrid+rerank-40 tie at
+R@5 0.980 and remain below depth 10.
+
+Keyword/hybrid are still weaker than dense, but the gap is no longer dominated by fused
+text: keyword R@1 rises 0.750 → 0.790 and R@5 0.930 → 0.950; hybrid R@5 rises
+0.930 → 0.960. A fair lexical comparison is now possible, and it still does not beat
+dense + rerank.
+
+**Misses at k=5:** dense 1/50 (`attention-08`); dense+rerank depth 10 **0/50**; keyword
+3/50 (`nist-02`, `nist-09`, `bristol-10`); hybrid 2/50 (`nist-02`, `bristol-10`); depth
+20 and hybrid+rerank 1/50 (`bristol-10`).
+
+### Dense, by document (corpus-v2, n = 50)
+
+| Document | n | R@1 | R@3 | R@5 | MRR | nDCG@5 |
+|---|---:|---:|---:|---:|---:|---:|
+| `attention_is_all_you_need` | 10 | 0.800 | 0.900 | 0.900 | 0.850 | 0.863 |
+| `it_acceptable_use_strathclyde` | 10 | 0.900 | 1.000 | 1.000 | 0.950 | 0.963 |
+| `nist_ai_risk_management_framework` | 10 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| `staff_handbook_borders` | 10 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| `travel_expenses_bristol` | 10 | 0.800 | 0.800 | 1.000 | 0.845 | 0.882 |
+
+NIST is now perfect for dense retrieval. Attention is the only document with a top-5
+miss; the correct feed-forward chunk exists but falls outside the dense top 5.
+
+### Dense + rerank depth 10, by document (corpus-v2, n = 50)
+
+| Document | n | R@1 | R@3 | R@5 | MRR | nDCG@5 |
+|---|---:|---:|---:|---:|---:|---:|
+| `attention_is_all_you_need` | 10 | 0.900 | 1.000 | 1.000 | 0.950 | 0.963 |
+| `it_acceptable_use_strathclyde` | 10 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| `nist_ai_risk_management_framework` | 10 | 0.800 | 1.000 | 1.000 | 0.900 | 0.926 |
+| `staff_handbook_borders` | 10 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| `travel_expenses_bristol` | 10 | 0.800 | 1.000 | 1.000 | 0.883 | 0.913 |
+
+The reranker fixes Attention and Strathclyde rank-1 errors, but lowers NIST R@1 from
+1.000 to 0.800. It is not monotonic: it promotes the right sections, sometimes above the
+specific chunk the strict section check requires.
+
+## Rank-1 analysis (corpus-v2, gold_v3)
+
+Dense and rerank depth 10 both miss top-1 on 5/50, but not the same five:
+
+- **Dense:** `bristol-05`, `strathclyde-07`, `bristol-10`, `attention-06`,
+  `attention-08`.
+- **Dense + rerank:** `bristol-05`, `nist-05`, `bristol-10`, `nist-09`,
+  `attention-09`.
+
+Reranking fixes `strathclyde-07`, `attention-06`, and `attention-08` (including the only
+dense top-5 miss), while introducing `nist-05`, `nist-09`, and `attention-09`. With
+fused text gone, these are clearly semantic/fine-grained failures:
+
+- **`bristol-05` — team lunch:** the Borders *Subsistence Allowance* chunk still outranks
+  Bristol’s *Social events* answer. The query does not express the annual-event vs
+  individual-subsistence distinction.
+- **`bristol-10` — laptop broken abroad:** the generic IT-equipment chunk still wins rank
+  1 at depth 10, while the correct “outside of country” chunk is in the top 3. Depth 20
+  makes it a top-5 miss because of extra generic distractors; see `docs/reranking.md`.
+- **`nist-05` — AI RMF profiles:** two profile chunks from the same section compete;
+  the cross-encoder prefers the cross-sectoral discussion over the use-case definition.
+- **`nist-09` — GOVERN:** the parent `5. AI RMF Core` chunk wins rank 1; the strict
+  section check requires the `5.1 Govern` child, which is still in the top 3.
+- **`attention-09` — positional encoding:** *Applications of Attention* and *Positional
+  Encoding* both discuss position/order; the reranker picks the wrong one.
+
+The important change is what disappeared: no failure above is caused by
+`Theencoderiscomposedof...`-style extraction. The remaining errors are the kind that a
+better query, reranker, or hybrid signal can address.
+
 ## Why keyword/hybrid did not beat dense yet
 
-The keyword and hybrid rows are measured, not assumed. BM25 alone reaches R@1 0.750;
-RRF raises R@1 to 0.890 but lowers R@5 from 1.000 to 0.930. The main cause is the known
-PDF extraction bug: NIST and Attention pages contain words joined without spaces, so
-lexical matching cannot see `risk`, `govern`, `encoder`, etc. as separate terms. Dense
-BGE is robust enough to route to the right section; BM25 is not.
+In the historical `corpus-v1` block, BM25 alone reached R@1 0.750; RRF raised R@1 to
+0.890 but lowered R@5 from 1.000 to 0.930. The main cause was the PDF extraction bug:
+NIST and Attention contained words joined without spaces, so lexical matching could not
+see `risk`, `govern`, `encoder`, etc. as separate terms.
 
-Do **not** tune the gold labels to hide this. The parser fix changes text → tokens →
-chunk boundaries → embeddings, so it requires `corpus-v2` and new baseline rows. It is
-the prerequisite for a fair keyword/hybrid comparison.
+That hypothesis has now been tested. `corpus-v2` restores spaces, and keyword/hybrid both
+improve (keyword R@1 0.750 → 0.790, R@5 0.930 → 0.950; hybrid R@5 0.930 → 0.960).
+They still do not beat dense + rerank depth 10. The parser fix was necessary for a fair
+comparison, but it did not make lexical retrieval the winner.
 
 ## What this proves — and what it does not
 
 **Proves**
 
 - The parse → structure chunk → embed → scope-filtered dense retrieval path works on a
-  mixed real-world corpus.
-- On 50 questions, dense finds every gold page in the top 5; dense+rerank depth 10 puts
-  every gold page in the top 3, with R@1 0.880 / MRR 0.937 / nDCG@5 0.953.
+  mixed real-world corpus, before and after the parser fix.
+- On the current 50 questions, dense finds 49/50 gold pages in the top 5; dense+rerank
+  depth 10 puts every gold page in the top 3, with R@1 0.900 / MRR 0.947 / nDCG@5 0.960.
+- The PDF span whitespace fix was real and measurable: NIST dense R@1 moved 0.900 → 1.000,
+  and keyword/hybrid improved once tokens stopped fusing.
 - Keyword, hybrid RRF, and both rerank depths are measured and reproducible; negative
   results are kept.
 - The evaluation harness is deterministic and offline (no Gemini calls), and the CI gate
@@ -262,40 +378,45 @@ the prerequisite for a fair keyword/hybrid comparison.
   factuality).
 - Permission isolation under real tenants (unit tests cover `AccessScope`, not the
   backend).
-- That hybrid will remain weaker after the parser/corpus fix — this is a `corpus-v1`
-  result.
+- That hybrid can never beat dense+rerank; that is the result on this corpus and gold set,
+  not a universal law.
 
 ## Reproduce
 
 ```powershell
 cd ai-service
-uv run python -m app.cli eval --index data/index/corpus.npz --gold data/eval/gold_v2.jsonl
-uv run python -m app.cli eval --index data/index/corpus.npz --gold data/eval/gold_v2.jsonl --keyword
-uv run python -m app.cli eval --index data/index/corpus.npz --gold data/eval/gold_v2.jsonl --hybrid
-uv run python -m app.cli eval --index data/index/corpus.npz --gold data/eval/gold_v2.jsonl --rerank
-uv run python -m app.cli eval --index data/index/corpus.npz --gold data/eval/gold_v2.jsonl --rerank --candidate-k 20
-uv run python -m app.cli eval --index data/index/corpus.npz --gold data/eval/gold_v2.jsonl --hybrid --rerank
+uv run python -m app.cli eval --index data/index/corpus.npz --gold data/eval/gold_v3.jsonl
+uv run python -m app.cli eval --index data/index/corpus.npz --gold data/eval/gold_v3.jsonl --keyword
+uv run python -m app.cli eval --index data/index/corpus.npz --gold data/eval/gold_v3.jsonl --hybrid
+uv run python -m app.cli eval --index data/index/corpus.npz --gold data/eval/gold_v3.jsonl --rerank
+uv run python -m app.cli eval --index data/index/corpus.npz --gold data/eval/gold_v3.jsonl --rerank --candidate-k 20
+uv run python -m app.cli eval --index data/index/corpus.npz --gold data/eval/gold_v3.jsonl --hybrid --rerank
 uv run python scripts/check_eval_gate.py
 uv run pytest tests/test_evaluation.py tests/test_keyword_hybrid.py -q
 ```
 
-Expected: 50 questions; dense R@1 0.860 / R@5 1.000; dense+rerank depth 10 R@1 0.880 /
+Expected: 50 questions; dense R@1 0.900 / R@5 0.980; dense+rerank depth 10 R@1 0.900 /
 R@3 1.000 / R@5 1.000; gate passes; evaluation + keyword/hybrid tests pass.
+
+Historical `corpus-v1` rows can be reproduced with
+`--index data/index/corpus_v1.npz --gold data/eval/gold_v2.jsonl` when that local artifact
+is present; otherwise check out the commit that produced them.
 
 ## CI regression gate
 
-`scripts/check_eval_gate.py` runs the five retrieval configurations and fails if any
-metric drops below its floor. Floors sit slightly below the measured numbers to absorb
-model/library noise, while a broken scope, chunker, fusion, or rerank stage fails.
-`.github/workflows/ai-eval.yml` rebuilds `corpus.npz` from the committed PDFs, runs lint
-and unit tests, then runs the gate.
+`scripts/check_eval_gate.py` runs the five retrieval configurations on `gold_v3` and
+fails if any metric drops below its `corpus-v2` floor. Floors sit slightly below the
+measured numbers to absorb model/library noise, while a broken scope, chunker, fusion, or
+rerank stage fails. `.github/workflows/ai-eval.yml` rebuilds `corpus.npz` (now
+`corpus-v2`) from the committed PDFs, runs lint and unit tests, then runs the gate.
 
 ## Next
 
-- **Parser/corpus-v2:** fix the missing-space extraction, add a regression test, rebuild
-  the index, then re-run this same `gold_v2`. Do not edit `corpus-v1` rows.
-- **Day 9a follow-up:** revisit keyword/hybrid on `corpus-v2`; the current negative result
-  is confounded by fused text.
+- **Parser/`corpus-v2`: done.** The whitespace fix, regression tests, 254-chunk rebuild,
+  `gold_v3` canonicalisation, and remeasurement are complete; `corpus-v1` rows remain
+  historical.
+- **Keyword/hybrid revisit: done.** Spaces improved BM25/RRF, but dense+rerank still wins;
+  re-test on pgvector + Postgres FTS, where tokenisation and ranking differ.
 - **Day 11:** swap `.npz` for pgvector + Postgres FTS; metrics and gold set do not change.
 - Never edit a measured row; add a new one. Never silently relabel a gold question; bump
   the file and record why.

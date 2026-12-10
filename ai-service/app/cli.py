@@ -6,9 +6,9 @@ Run from ``ai-service/``::
     uv run python -m app.cli index data/raw/*.pdf --out data/index/corpus.npz
     uv run python -m app.cli search "password rules" --index data/index/corpus.npz
     uv run python -m app.cli ask "password rules" --index data/index/corpus.npz
-    uv run python -m app.cli eval --gold data/eval/gold_v2.jsonl
-    uv run python -m app.cli eval --rerank --gold data/eval/gold_v2.jsonl
-    uv run python -m app.cli eval --hybrid --rerank --gold data/eval/gold_v2.jsonl
+    uv run python -m app.cli eval --gold data/eval/gold_v3.jsonl
+    uv run python -m app.cli eval --rerank --gold data/eval/gold_v3.jsonl
+    uv run python -m app.cli eval --hybrid --rerank --gold data/eval/gold_v3.jsonl
 
 The CLI is a debugging tool, not the production API. It reads and embeds real
 files so retrieval quality can be eyeballed before any backend exists.
@@ -488,9 +488,9 @@ def _build_parser() -> argparse.ArgumentParser:
     eval_command.add_argument(
         "--gold",
         type=Path,
-        default=Path("data/eval/gold_v2.jsonl"),
+        default=Path("data/eval/gold_v3.jsonl"),
         metavar="PATH",
-        help="gold JSONL (default: data/eval/gold_v2.jsonl)",
+        help="gold JSONL (default: data/eval/gold_v3.jsonl)",
     )
     eval_command.add_argument(
         "--k",

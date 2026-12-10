@@ -127,6 +127,26 @@ def test_attention_reports_skipped_rotated_lines(documents: dict[str, ParsedDocu
     assert any("skipped 283 rotated line(s)" in warning for warning in warnings)
 
 
+def test_attention_preserves_spaces_between_pymupdf_spans(
+    documents: dict[str, ParsedDocument],
+) -> None:
+    document = documents["attention_is_all_you_need"]
+    text = " ".join(block.text for page in document.pages for block in page.blocks)
+
+    assert "The encoder is composed of a stack of N = 6 identical layers." in text
+    assert "Theencoderiscomposed" not in text
+
+
+def test_nist_preserves_spaces_between_pymupdf_spans(
+    documents: dict[str, ParsedDocument],
+) -> None:
+    document = documents["nist_ai_risk_management_framework"]
+    text = " ".join(block.text for page in document.pages for block in page.blocks)
+
+    assert "GOVERN is a cross-cutting function" in text
+    assert "GOVERNis" not in text
+
+
 def test_page_numbers_are_one_based(documents: dict[str, ParsedDocument]) -> None:
     document = documents["it_acceptable_use_strathclyde"]
     first = document.pages[0]

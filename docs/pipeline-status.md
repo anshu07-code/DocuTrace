@@ -8,9 +8,9 @@ working day; this file moves with the code, so it always matches `main`.
 - **Indexing: local baseline done (Days 3–5).** Parse → normalize → structure
   chunk → BGE embed → local `.npz` index. pgvector + Postgres FTS lands on Day 11.
 - **Retrieval: dense, keyword, hybrid, and rerank measured (Days 6–9a).** 30-question
-  baseline: dense R@1 0.900. Expanded 50-question set: dense R@1 0.860 / R@5 1.000;
-  dense+rerank depth 10 R@1 0.880 / R@3 1.000 / R@5 1.000. Local BM25 + RRF are
-  implemented; Postgres FTS + pgvector land on Day 11.
+  baseline: dense R@1 0.900. Expanded 50-question `corpus-v2` set: dense R@1 0.900 /
+  R@5 0.980; dense+rerank depth 10 R@1 0.900 / R@3 1.000 / R@5 1.000. Local BM25 + RRF
+  are implemented; Postgres FTS + pgvector land on Day 11.
 - Four stages of the RAG contract: **Indexing → Retrieval → Augmentation →
   Generation.** All four have a plain-function baseline; LangGraph (Day 12+) will
   only orchestrate stages that already exist.
@@ -84,9 +84,10 @@ contract): page numbers are 1-based, blocks are typed (`title`, `heading`,
 excluded, and the text is Unicode-clean.
 
 On top of that, the local baseline now produces deterministic structure chunks
-with page ranges and heading paths, a 384-d dense index, grounded answers with
-page-level citations, a frozen 30-question dense baseline (R@1 0.900, R@5 1.000),
-a 50-question expanded benchmark, local BM25 + RRF keyword/hybrid retrieval, and a
-cross-encoder rerank stage (depth 10: R@1 0.880, R@3 1.000, R@5 1.000, p50 622 ms
-on CPU). A CI gate checks the measured floors. See `docs/evaluation.md`,
-`docs/reranking.md`, and `docs/experiments.md`; nothing here is mocked.
+(254 in `corpus-v2`) with page ranges and heading paths, a 384-d dense index, grounded
+answers with page-level citations, a frozen 30-question dense baseline (R@1 0.900,
+R@5 1.000), a 50-question expanded benchmark with the PDF whitespace fix, local BM25 +
+RRF keyword/hybrid retrieval, and a cross-encoder rerank stage (depth 10: R@1 0.900,
+R@3 1.000, R@5 1.000, p50 798 ms on CPU). A CI gate checks the measured floors. See
+`docs/evaluation.md`, `docs/reranking.md`, and `docs/experiments.md`; nothing here is
+mocked.

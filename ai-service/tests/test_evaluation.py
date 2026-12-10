@@ -109,6 +109,39 @@ def test_gold_v2_is_additive_and_balanced() -> None:
     assert len(counts) == 5
 
 
+def test_gold_v3_only_canonicalises_parser_fix_section() -> None:
+    data_dir = Path(__file__).resolve().parents[1] / "data" / "eval"
+    v2_lines = (data_dir / "gold_v2.jsonl").read_text(encoding="utf-8").splitlines()
+    v3_lines = (data_dir / "gold_v3.jsonl").read_text(encoding="utf-8").splitlines()
+
+    assert len(v3_lines) == 50
+    changed = [
+        (index, old, new)
+        for index, (old, new) in enumerate(zip(v2_lines, v3_lines, strict=True))
+        if old != new
+    ]
+    assert len(changed) == 1
+    _, old_line, new_line = changed[0]
+    assert '"id":"strathclyde-05"' in old_line
+    assert '"section":"5.Non-compliance"' in old_line
+    assert '"section":"5. Non-compliance"' in new_line
+
+    v2 = load_gold(data_dir / "gold_v2.jsonl")
+    v3 = load_gold(data_dir / "gold_v3.jsonl")
+    assert [question.id for question in v3] == [question.id for question in v2]
+    assert [question.document_id for question in v3] == [q.document_id for q in v2]
+    assert [question.pages for question in v3] == [q.pages for q in v2]
+    assert [question.question for question in v3] == [q.question for q in v2]
+    assert [question.answer for question in v3] == [q.answer for q in v2]
+    assert [question.tags for question in v3] == [q.tags for q in v2]
+    section_changes = [
+        (old.id, old.section, new.section)
+        for old, new in zip(v2, v3, strict=True)
+        if old.section != new.section
+    ]
+    assert section_changes == [("strathclyde-05", "5.Non-compliance", "5. Non-compliance")]
+
+
 def test_load_gold_reads_jsonl_and_normalises(tmp_path: Path) -> None:
     path = _write_lines(
         tmp_path / "gold.jsonl",

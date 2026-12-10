@@ -60,8 +60,8 @@ machine. They describe relative cost, not a service SLO.
 | Staff Handbook (Borders) | 31 | Staff Handbook | 63 | 242 | 139 chars | 0 | p3 | 5.5 s |
 | Travel and Expenses (Bristol) | 66 | Travel and Expenses Policy | 64 | 382 | 94 chars | 739 | pp3–7 | 17.0 s |
 | Acceptable Use (Strathclyde) | 7 | Information Security - Acceptable Use Policy | 21 | 33 | 188 chars | 24 | p2 | 1.6 s |
-| NIST AI RMF 1.0 | 48 | Artificial Intelligence Risk Management Framework (AI RMF 1.0) | 36 | 243 | 270 chars | 489 | pp4–5 | 11.8 s |
-| Attention Is All You Need | 15 | Attention Is All You Need | 25 | 150 | 150 chars | 227 | none | 5.1 s |
+| NIST AI RMF 1.0 | 48 | Artificial Intelligence Risk Management Framework (AI RMF 1.0) | 36 | 243 | 284 chars | 489 | pp4–5 | 11.8 s |
+| Attention Is All You Need | 15 | Attention Is All You Need | 25 | 150 | 153 chars | 227 | none | 5.1 s |
 
 **Verdict:** the Day 0 criterion — `parse` prints correct page numbers — is
 met. Page numbers are 1-based and identical to a PDF viewer's page number;
@@ -75,7 +75,7 @@ Two earlier informal expectations were wrong and are retired:
   parser labels them `heading` (all level 1 because the source does not number
   them and their font size is close to body size).
 - **Median prose length is not an acceptance target.** Policy documents are
-  made of short clauses, lists, and FAQ answers. A median of 94–270 characters
+  made of short clauses, lists, and FAQ answers. A median of 94–284 characters
   is the corpus, not a parser defect. Chunking quality will be judged on
   retrieval metrics in Day 5–6, not on paragraph length.
 
@@ -105,6 +105,43 @@ later without changing the contract.
    reported as `INDEXED_LOW_TEXT`, never as garbage chunks.
 6. **Console encoding.** PowerShell may print U+2019 as `�`. The JSON is
    correct UTF-8. Set `$env:PYTHONIOENCODING='utf-8'` to read it on screen.
+
+## Day 9a: PDF span whitespace fix (`corpus-v2`)
+
+PyMuPDF sometimes emits inter-word spaces as their own whitespace-only spans. On
+the NIST and Attention PDFs a line can look like
+`['The', ' ', 'encoder', ' ', 'is', ...]`. The parser used to drop every
+whitespace-only span and join the rest with `""`, producing fused text such as
+`Theencoderiscomposedof...`. That broke BM25 tokenisation and weakened
+cross-encoder inputs; dense BGE was robust enough to hide most of the damage.
+
+The fix in `_extract_page` is intentionally small:
+
+1. join **all** raw span text (including whitespace spans),
+2. collapse repeated whitespace, then
+3. use only non-whitespace spans for font-size/bold-ratio measurements.
+
+Regression tests cover both the Attention phrase
+`The encoder is composed of a stack of N = 6 identical layers.` and the NIST
+phrase `GOVERN is a cross-cutting function`. They fail on the old parser.
+
+Effects on the v1 corpus:
+
+- Heading, prose, and table-block counts are unchanged; the fix restores spaces
+  inside existing blocks rather than reclassifying them.
+- NIST structure chunks drop from 79 to 69 because tokenisation now matches
+  words instead of fused strings. The rebuilt index is `corpus-v2`: **254
+  chunks** across 5 documents / 167 pages.
+- Median prose length rises only where spaces were missing: NIST 270 → 284
+  chars, Attention 150 → 153 chars.
+- One gold label needed canonicalisation: `strathclyde-05` now uses the real
+  heading `5. Non-compliance` instead of the fused `5.Non-compliance`.
+  `gold_v1` and `gold_v2` stay byte-identical; the corrected 50-question file is
+  `gold_v3.jsonl`, and the only change is that one section string.
+
+This is a corpus change, so all new measurements use `corpus-v2` + `gold_v3`;
+historical `corpus-v1` rows are kept and never edited. See
+`docs/evaluation.md` and `docs/experiments.md`.
 
 ## CLI behaviour
 

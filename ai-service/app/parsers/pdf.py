@@ -375,12 +375,13 @@ def _extract_page(
             if not _is_horizontal(line.get("dir", (1.0, 0.0))):
                 rotated += 1
                 continue
-            spans = [span for span in line.get("spans", []) if span.get("text", "").strip()]
-            if not spans:
+            raw_spans = line.get("spans", [])
+            if not raw_spans:
                 continue
-            text = re.sub(r"\s+", " ", "".join(span["text"] for span in spans)).strip()
+            text = re.sub(r"\s+", " ", "".join(span.get("text", "") for span in raw_spans)).strip()
             if not text:
                 continue
+            spans = [span for span in raw_spans if span.get("text", "").strip()]
 
             line_sizes: Counter[float] = Counter()
             chars = 0
