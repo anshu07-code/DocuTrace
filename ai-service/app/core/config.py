@@ -39,6 +39,9 @@ class Settings(BaseSettings):
 
     # --- Reranking --------------------------------------------------------
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    rerank_candidate_k: int = Field(default=20, gt=0)
+    rerank_batch_size: int = Field(default=16, gt=0)
+    rerank_max_length: int = Field(default=512, gt=0)
 
     # --- Chunking (tokens, counted with the embedding tokenizer) ----------
     chunk_target_tokens: int = Field(default=400, gt=0)

@@ -7,6 +7,7 @@ Run from ``ai-service/``::
     uv run python -m app.cli search "password rules" --index data/index/corpus.npz
     uv run python -m app.cli ask "password rules" --index data/index/corpus.npz
     uv run python -m app.cli eval --gold data/eval/gold_v1.jsonl
+    uv run python -m app.cli eval --rerank --gold data/eval/gold_v1.jsonl
 
 The CLI is a debugging tool, not the production API. It reads and embeds real
 files so retrieval quality can be eyeballed before any backend exists.
@@ -29,6 +30,7 @@ from app.evaluation.runner import evaluate, misses
 from app.generation.pipeline import answer_question
 from app.parsers import parse_document
 from app.preprocessing import normalize_document
+from app.reranking.reranker import CrossEncoderReranker, RerankedIndex
 from app.retrieval.local_index import LocalIndex
 from app.schemas import AccessScope, Chunk, ParsedDocument
 
@@ -144,6 +146,30 @@ def _scope_from_args(args: argparse.Namespace) -> AccessScope:
     return AccessScope(tenant_id="cli", user_id="dev", allow_all=True)
 
 
+def _add_rerank_args(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--rerank",
+        action="store_true",
+        help="rerank dense candidates with the cross-encoder",
+    )
+    command.add_argument(
+        "--candidate-k",
+        type=int,
+        default=settings.rerank_candidate_k,
+        metavar="N",
+        help=f"dense candidates to rerank (default: {settings.rerank_candidate_k})",
+    )
+
+
+def _index_for_search(
+    index: LocalIndex,
+    args: argparse.Namespace,
+) -> LocalIndex | RerankedIndex:
+    if not args.rerank:
+        return index
+    return RerankedIndex(index, CrossEncoderReranker(), candidate_k=args.candidate_k)
+
+
 def _run_search(args: argparse.Namespace) -> int:
     try:
         index = LocalIndex.load(args.index)
@@ -152,18 +178,29 @@ def _run_search(args: argparse.Namespace) -> int:
         return 1
 
     scope = _scope_from_args(args)
+    try:
+        search_index = _index_for_search(index, args)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.rerank:
+        print(f"rerank: {settings.reranker_model} (candidates={args.candidate_k})")
 
-    hits = index.search(args.query, scope, top_k=args.top_k)
+    hits = search_index.search(args.query, scope, top_k=args.top_k)
     if not hits:
         print("no results (deny-all or nothing allowed)")
         return 0
 
+    score_label = "rerank" if args.rerank else "score"
     for hit in hits:
         heading = " > ".join(hit.heading_path) if hit.heading_path else "(no heading)"
         snippet = " ".join(hit.text.split())
         if len(snippet) > 100:
             snippet = f"{snippet[:100]} ..."
-        print(f"  {hit.rank}. score={hit.score:.4f}  p{hit.page_start}-{hit.page_end}  {heading}")
+        print(
+            f"  {hit.rank}. {score_label}={hit.score:.4f}  "
+            f"p{hit.page_start}-{hit.page_end}  {heading}"
+        )
         print(f"      {snippet!r}")
 
     return 0
@@ -178,7 +215,14 @@ def _run_ask(args: argparse.Namespace) -> int:
 
     scope = _scope_from_args(args)
     try:
-        result = answer_question(index, args.question, scope, top_k=args.top_k)
+        search_index = _index_for_search(index, args)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.rerank:
+        print(f"rerank: {settings.reranker_model} (candidates={args.candidate_k})")
+    try:
+        result = answer_question(search_index, args.question, scope, top_k=args.top_k)
     except Exception as exc:  # CLI boundary: show a clean error, not a traceback
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -224,13 +268,19 @@ def _run_eval(args: argparse.Namespace) -> int:
         return 1
 
     try:
-        report = evaluate(index, questions, k_values=tuple(args.k))
+        eval_index = _index_for_search(index, args)
+        report = evaluate(eval_index, questions, k_values=tuple(args.k))
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
+    rerank_label = "off"
+    if args.rerank:
+        rerank_label = f"{settings.reranker_model} (candidates={args.candidate_k})"
+
     print(f"gold  : {args.gold} ({len(questions)} questions)")
     print(f"index : {args.index} ({report.index_size} chunks)")
+    print(f"rerank: {rerank_label}")
     print("scope : allow_all (eval only)")
     print()
     _print_metrics("overall", report.overall)
@@ -338,6 +388,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="DOC_ID",
         help="restrict search to a document id; repeatable",
     )
+    _add_rerank_args(search_command)
 
     ask_command = commands.add_parser(
         "ask",
@@ -364,6 +415,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="DOC_ID",
         help="restrict evidence to a document id; repeatable",
     )
+    _add_rerank_args(ask_command)
 
     eval_command = commands.add_parser(
         "eval",
@@ -391,6 +443,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="K",
         help="recall and nDCG cutoffs (default: 1 3 5)",
     )
+    _add_rerank_args(eval_command)
 
     return parser
 

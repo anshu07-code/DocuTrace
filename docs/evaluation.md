@@ -139,7 +139,8 @@ nDCG@3 = 1/log2(4) = 0.5.
    - Cause: "lunch", "meal", "subsistence", and "expenses" collapse into one dense
      neighbourhood; the policy distinction (annual event vs individual subsistence) is
      not represented by the query alone. Hybrid keyword matching will not fully fix this;
-     a cross-encoder reranker should.
+     a cross-encoder reranker should. Day 7 moved it to rank 2, but not rank 1 — see
+     `docs/reranking.md`.
 
 2. **`nist-02` — definition of risk** (correct evidence at rank 2)
    - Top 1: Executive Summary, definition of an *AI system* (0.8492)
@@ -191,7 +192,9 @@ Expected: 30 questions, overall R@1 0.900 / R@5 1.000, 21 eval tests passing.
 
 ## Next
 
-- **Day 7:** dense + cross-encoder rerank, same gold set, add a row to `experiments.md`.
+- **Day 7 (done):** dense + cross-encoder rerank, same gold set. Result: R@3 1.000,
+  MRR 0.950, R@1 unchanged at 0.900. See `docs/reranking.md`; rows added to
+  `experiments.md`.
 - **Day 9a:** expand to 50 questions; add keyword/hybrid rows and the CI regression gate.
 - **Day 11:** swap `.npz` for pgvector + Postgres FTS; the metrics and gold set do not change.
 - Never edit a measured row; add a new one. Never silently relabel a gold question; bump
