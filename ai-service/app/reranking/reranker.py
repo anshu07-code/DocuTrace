@@ -34,7 +34,8 @@ __all__ = [
 class SearchIndex(Protocol):
     """The part of an index the reranker wrapper needs."""
 
-    chunks: Sequence[object]
+    @property
+    def size(self) -> int: ...
 
     def search(
         self,
@@ -152,7 +153,7 @@ class RerankedIndex:
         self.index = index
         self.reranker = reranker
         self.candidate_k = depth
-        self.chunks = index.chunks
+        self.size = index.size
 
     def search(
         self,

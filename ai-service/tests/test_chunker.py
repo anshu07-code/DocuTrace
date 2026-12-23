@@ -68,10 +68,7 @@ def _document(
 
 def _small_blocks(count: int) -> list[TextBlock]:
     """40 blocks of ~20 tokens each: enough to force several chunks."""
-    return [
-        _block(f"p001-b{index:02d}", " ".join(["word"] * 20))
-        for index in range(1, count + 1)
-    ]
+    return [_block(f"p001-b{index:02d}", " ".join(["word"] * 20)) for index in range(1, count + 1)]
 
 
 def test_budget_ordinals_and_determinism() -> None:
@@ -84,9 +81,7 @@ def test_budget_ordinals_and_determinism() -> None:
     assert len({chunk.chunk_id for chunk in chunks}) == len(chunks)
 
     again = chunk_document(document, mode="fixed")
-    assert [chunk.model_dump() for chunk in chunks] == [
-        chunk.model_dump() for chunk in again
-    ]
+    assert [chunk.model_dump() for chunk in chunks] == [chunk.model_dump() for chunk in again]
 
 
 def test_overlap_carries_tail_blocks() -> None:
@@ -114,10 +109,7 @@ def test_structure_mode_builds_heading_paths() -> None:
         ("2. Other",),
     ]
     assert all("1. Scope" not in chunk.text for chunk in chunks)
-    assert not any(
-        "Scope body" in chunk.text and "Storage body" in chunk.text
-        for chunk in chunks
-    )
+    assert not any("Scope body" in chunk.text and "Storage body" in chunk.text for chunk in chunks)
     assert chunks[0].page_start == 1
     assert chunks[-1].page_start == 2
 
@@ -172,10 +164,7 @@ def test_real_pdf_smoke() -> None:
     chunks = chunk_document(document, mode="structure")
 
     assert chunks
-    assert all(
-        1 <= chunk.page_start <= chunk.page_end <= document.page_count
-        for chunk in chunks
-    )
+    assert all(1 <= chunk.page_start <= chunk.page_end <= document.page_count for chunk in chunks)
     section = next(
         chunk
         for chunk in chunks

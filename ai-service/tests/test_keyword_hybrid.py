@@ -115,7 +115,7 @@ def test_rrf_fuses_ranks_and_deduplicates() -> None:
 class _FakeIndex:
     def __init__(self, hits: list[RetrievedChunk]) -> None:
         self.hits = hits
-        self.chunks = ["chunk"]
+        self.size = 1
         self.calls: list[tuple[str, AccessScope, int]] = []
 
     def search(

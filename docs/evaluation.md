@@ -356,12 +356,63 @@ improve (keyword R@1 0.750 → 0.790, R@5 0.930 → 0.950; hybrid R@5 0.930 → 
 They still do not beat dense + rerank depth 10. The parser fix was necessary for a fair
 comparison, but it did not make lexical retrieval the winner.
 
+## Postgres/pgvector (Day 11, n = 50)
+
+Day 11 moves the retrieval store from the local `.npz` index to PostgreSQL 16.16 +
+pgvector 1.0.0. The corpus and questions are unchanged: `corpus-v2` (5 documents, 254
+chunks) and `gold_v3` (50 questions). The database was seeded from `corpus.npz` so the
+local and Postgres runs are directly comparable.
+
+| Config | R@1 | R@3 | R@5 | MRR | nDCG@5 |
+|---|---:|---:|---:|---:|---:|
+| dense (pgvector cosine) | 0.900 | 0.940 | 0.980 | 0.929 | 0.942 |
+| dense + rerank depth 10 | 0.900 | 1.000 | 1.000 | 0.947 | 0.960 |
+| keyword (Postgres FTS) | 0.750 | 0.880 | 0.900 | 0.821 | 0.841 |
+| hybrid RRF | 0.860 | 0.920 | 0.960 | 0.899 | 0.914 |
+| hybrid + rerank depth 40 | 0.900 | 0.980 | 0.980 | 0.940 | 0.950 |
+
+Store settings: HNSW (`m=16`, `ef_construction=64`, `ef_search=100`), FTS
+`ts_config=english`, `websearch_to_tsquery` output OR-joined, and `ts_rank` (not
+`ts_rank_cd`). Scope is applied in SQL before ANN/FTS ordering; empty `document_ids`
+returns nothing.
+
+Dense and dense+rerank reproduce the local numbers **exactly**. That is the important
+integration check: seeding, float32 vector encoding, `AccessScope` filtering, and cosine
+ordering are correct. Hybrid is close to local RRF because the dense signal carries the
+fusion. Keyword is lower than local BM25 because Postgres `ts_rank` does not use
+corpus-wide IDF and applies English stemming/stopwords; local BM25 uses `k1=1.5`,
+`b=0.75`, and IDF. This is an expected engine difference, not a seeding bug, and
+keyword-only remains a diagnostic baseline rather than the production answer path.
+
+Retrieval p50 was not measured in the Day 11 run; store-level p50/p95 belongs with the
+Day 10 metrics and the backend request path. Day 13 added a repeatable local benchmark
+(50 gold questions, 3 timed searches each, `top_k=5`, one warmup per config, CPU-only):
+
+| Config | n | p50 | p95 | p99 | mean |
+|---|---:|---:|---:|---:|---:|
+| dense | 150 | 48.8 ms | 58.6 ms | 72.8 ms | 49.8 ms |
+| keyword | 150 | 10.5 ms | 17.6 ms | 21.0 ms | 11.1 ms |
+| hybrid | 150 | 62.9 ms | 81.2 ms | 114.8 ms | 65.0 ms |
+| dense + rerank depth 10 | 150 | 996.5 ms | 1069.0 ms | 1168.8 ms | 956.6 ms |
+| hybrid + rerank depth 40 | 150 | 3238.4 ms | 3905.1 ms | 4191.1 ms | 3204.2 ms |
+
+Timings include query embedding, SQL round-trip, and rerank scoring. The cross-encoder
+dominates. At Day 13 the configured production answer path was `hybrid-rerank`, CPU-bound
+at ~3.2 s p50 on this laptop. On 2026-12-22 the active path was switched to
+`dense-rerank` (depth 10): it is both the best-quality row (R@3/R@5 1.000, MRR 0.947,
+nDCG@5 0.960) and ~3.2x faster at ~1.0 s p50. `hybrid-rerank` remains available as a
+measured config. Before public launch the backend must monitor end-to-end p95 and the AI
+service should evaluate ONNX/int8 if the product target is stricter. Do not lower the
+depth below 10 silently: depth 10 is part of the measured winning row above.
+
 ## What this proves — and what it does not
 
 **Proves**
 
 - The parse → structure chunk → embed → scope-filtered dense retrieval path works on a
   mixed real-world corpus, before and after the parser fix.
+- The same path reproduces on PostgreSQL + pgvector: dense and dense+rerank match local
+  exactly, so the production store is not silently changing rankings.
 - On the current 50 questions, dense finds 49/50 gold pages in the top 5; dense+rerank
   depth 10 puts every gold page in the top 3, with R@1 0.900 / MRR 0.947 / nDCG@5 0.960.
 - The PDF span whitespace fix was real and measurable: NIST dense R@1 moved 0.900 → 1.000,
@@ -395,8 +446,30 @@ uv run python scripts/check_eval_gate.py
 uv run pytest tests/test_evaluation.py tests/test_keyword_hybrid.py -q
 ```
 
+Postgres/pgvector rows:
+
+```powershell
+cd ai-service
+docker compose -f ../docker-compose.yml up -d postgres
+docker compose -f ../docker-compose.yml exec -T postgres psql -U docutrace -d docutrace `
+  -f /docker-entrypoint-initdb.d/0001_chunks.sql
+uv run python scripts/seed_postgres.py --index data/index/corpus.npz
+uv run python scripts/eval_postgres.py --config dense
+uv run python scripts/eval_postgres.py --config keyword
+uv run python scripts/eval_postgres.py --config hybrid
+uv run python scripts/eval_postgres.py --config dense-rerank
+uv run python scripts/eval_postgres.py --config hybrid-rerank
+uv run python scripts/check_eval_gate_postgres.py
+uv run python scripts/bench_postgres.py
+```
+
+`0001_chunks.sql` is idempotent, so re-applying it is safe. `seed_postgres.py` replaces
+the `org_id='eval'`, `version_id='v1'` rows for the five corpus-v2 documents.
+
 Expected: 50 questions; dense R@1 0.900 / R@5 0.980; dense+rerank depth 10 R@1 0.900 /
-R@3 1.000 / R@5 1.000; gate passes; evaluation + keyword/hybrid tests pass.
+R@3 1.000 / R@5 1.000; Postgres gate passes; evaluation + keyword/hybrid tests pass.
+`bench_postgres.py` is a measurement, not a gate, and its absolute timings depend on the
+host CPU.
 
 Historical `corpus-v1` rows can be reproduced with
 `--index data/index/corpus_v1.npz --gold data/eval/gold_v2.jsonl` when that local artifact
@@ -410,13 +483,41 @@ measured numbers to absorb model/library noise, while a broken scope, chunker, f
 rerank stage fails. `.github/workflows/ai-eval.yml` rebuilds `corpus.npz` (now
 `corpus-v2`) from the committed PDFs, runs lint and unit tests, then runs the gate.
 
+Postgres/pgvector floors are intentionally separate from the local floors. The current CI
+job still runs the local `.npz` gate; `scripts/check_eval_gate_postgres.py` implements the
+Postgres gate and is ready to wire in when CI has a pgvector service. These are the agreed
+Day 11 floors:
+
+| Postgres config | R@1 | R@3 | R@5 | MRR | nDCG@5 |
+|---|---:|---:|---:|---:|---:|
+| dense | 0.880 | 0.920 | 0.970 | 0.900 | 0.920 |
+| dense + rerank depth 10 | 0.870 | 0.980 | 0.980 | 0.920 | 0.940 |
+| keyword | 0.720 | 0.840 | 0.870 | 0.780 | 0.800 |
+| hybrid RRF | 0.820 | 0.880 | 0.920 | 0.860 | 0.870 |
+| hybrid + rerank depth 40 | 0.870 | 0.950 | 0.950 | 0.910 | 0.920 |
+
+The keyword floors are lower because `ts_rank` is not BM25; do not copy local BM25 floors
+onto Postgres FTS.
+
 ## Next
 
 - **Parser/`corpus-v2`: done.** The whitespace fix, regression tests, 254-chunk rebuild,
   `gold_v3` canonicalisation, and remeasurement are complete; `corpus-v1` rows remain
   historical.
 - **Keyword/hybrid revisit: done.** Spaces improved BM25/RRF, but dense+rerank still wins;
-  re-test on pgvector + Postgres FTS, where tokenisation and ranking differ.
-- **Day 11:** swap `.npz` for pgvector + Postgres FTS; metrics and gold set do not change.
+  Postgres FTS has now been measured and is lower than local BM25 for the expected engine
+  reasons (`ts_rank` has no corpus IDF, uses English stemming).
+- **Day 11: done.** pgvector + Postgres FTS + RRF are implemented and measured on
+  `corpus-v2`; dense and dense+rerank reproduce local exactly. Postgres-specific floors
+  are recorded above.
+- **Day 12: done.** LangGraph orchestrates retrieval → sufficiency → generate/abstain;
+  citations are attached in the generate step and no Gemini call happens on empty evidence.
+- **Day 13: done.** The internal FastAPI surface exposes `/v1/search`, `/v1/answer`, and
+  `/v1/answer/stream` (SSE); the Postgres gate script and CPU latency benchmark are
+  recorded above. The backend is still the only authorization authority.
+- **Day 14+:** backend auth, organizations, RBAC, document ingestion, and the UI. P2 items
+  (RAGAS/DeepEval, k6, analytics, DOCX outline, bulk upload, per-document permissions,
+  conversation management, advanced settings) start only after the P0 end-to-end path is
+  green.
 - Never edit a measured row; add a new one. Never silently relabel a gold question; bump
   the file and record why.

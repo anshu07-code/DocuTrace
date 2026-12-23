@@ -313,7 +313,7 @@ def test_aggregate_means_scores() -> None:
 class _FakeIndex:
     def __init__(self, hits: dict[str, list[RetrievedChunk]]) -> None:
         self._hits = hits
-        self.chunks = [object(), object(), object()]
+        self.size = 3
         self.calls: list[tuple[str, AccessScope, int]] = []
 
     def search(

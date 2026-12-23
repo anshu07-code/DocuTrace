@@ -7,9 +7,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-docutrace}
       POSTGRES_DB: ${POSTGRES_DB:-docutrace}
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./infrastructure/db/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-docutrace} -d ${POSTGRES_DB:-docutrace}"]
       interval: 5s

@@ -17,7 +17,8 @@ __all__ = ["HybridIndex", "SearchIndex", "reciprocal_rank_fusion"]
 
 
 class SearchIndex(Protocol):
-    chunks: Sequence[object]
+    @property
+    def size(self) -> int: ...
 
     def search(
         self,
@@ -95,7 +96,7 @@ class HybridIndex:
         self.keyword_k = keyword_k
         self.candidate_k = candidate_k
         self.rrf_k = rrf_k
-        self.chunks = dense.chunks
+        self.size = dense.size
 
     def search(
         self,

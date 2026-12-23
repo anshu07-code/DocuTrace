@@ -60,6 +60,10 @@ class LocalIndex:
             embedding_dim=settings.embedding_dim,
         )
 
+    @property
+    def size(self) -> int:
+        return len(self.chunks)
+
     def search(
         self,
         query: str,

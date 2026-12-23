@@ -1,0 +1,410 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// System roles only in v1. Custom roles can be added later by making Role a
+// table instead of an enum; permissions already live in RolePermission.
+enum Role {
+  ORG_ADMIN
+  MANAGER
+  EMPLOYEE
+}
+
+enum Permission {
+  MEMBER_INVITE
+  MEMBER_UPDATE_ROLE
+  MEMBER_REMOVE
+  COLLECTION_CREATE
+  COLLECTION_MANAGE
+  DOCUMENT_UPLOAD
+  DOCUMENT_DELETE
+  DOCUMENT_MANAGE_PERMISSIONS
+  CHAT_ASK
+  DOCUMENT_READ
+  ANALYTICS_VIEW
+  AUDIT_VIEW
+}
+
+enum EmailTokenPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+model User {
+  id              String    @id @default(uuid()) @db.Uuid
+  email           String    @unique
+  passwordHash    String
+  displayName     String
+  avatarUrl       String?   @db.Text
+  emailVerifiedAt DateTime?
+  isPlatformAdmin Boolean   @default(false)
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  memberships       Membership[]
+  refreshSessions   RefreshSession[]
+  emailTokens       EmailToken[]
+  invitationsSent   Invitation[]    @relation("InvitationInviter")
+  invitationsTaken  Invitation[]    @relation("InvitationAccepter")
+  auditEvents       AuditLog[]      @relation("AuditActor")
+  collectionsCreated Collection[] @relation("CollectionCreator")
+  documentsCreated   Document[]   @relation("DocumentCreator")
+  conversations      Conversation[]
+  usageRecords       UsageRecord[]
+
+  @@index([emailVerifiedAt])
+}
+
+enum CollectionVisibility {
+  ORG
+  RESTRICTED
+}
+
+enum SubjectType {
+  USER
+  ROLE
+}
+
+enum DocumentStatus {
+  UPLOADED
+  QUEUED
+  PROCESSING
+  INDEXED
+  INDEXED_LOW_TEXT
+  FAILED
+  SUPERSEDED
+}
+
+enum DocumentPermissionEffect {
+  ALLOW
+  DENY
+}
+
+model Organization {
+  id            String    @id @default(uuid()) @db.Uuid
+  name          String
+  slug          String    @unique
+  retentionDays Int       @default(365)
+  suspendedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  memberships Membership[]
+  invitations Invitation[]
+  auditLogs   AuditLog[]
+  collections         Collection[]
+  collectionMembers   CollectionMember[]
+  documents           Document[]
+  documentVersions    DocumentVersion[]
+  documentPermissions DocumentPermission[]
+  conversations       Conversation[]
+  messages            Message[]
+  usageRecords        UsageRecord[]
+
+  @@index([createdAt])
+}
+
+model Membership {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String   @db.Uuid
+  userId    String   @db.Uuid
+  role      Role
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, userId])
+  @@index([userId])
+  @@index([orgId, role])
+}
+
+model RolePermission {
+  role       Role
+  permission Permission
+
+  @@id([role, permission])
+}
+
+model RefreshSession {
+  id                 String    @id @default(uuid()) @db.Uuid
+  userId             String    @db.Uuid
+  orgId              String?   @db.Uuid
+  familyId           String    @db.Uuid
+  tokenHash          String    @unique
+  expiresAt          DateTime
+  revokedAt          DateTime?
+  replacedBySessionId String?  @db.Uuid
+  ip                 String?
+  userAgent          String?
+  createdAt          DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, familyId])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+model EmailToken {
+  id        String             @id @default(uuid()) @db.Uuid
+  userId    String             @db.Uuid
+  purpose   EmailTokenPurpose
+  tokenHash String             @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime            @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
+}
+
+model Invitation {
+  id          String    @id @default(uuid()) @db.Uuid
+  orgId       String    @db.Uuid
+  email       String
+  role        Role
+  tokenHash   String    @unique
+  invitedById String    @db.Uuid
+  acceptedById String?  @db.Uuid
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  invitedBy    User         @relation("InvitationInviter", fields: [invitedById], references: [id], onDelete: Restrict)
+  acceptedBy   User?        @relation("InvitationAccepter", fields: [acceptedById], references: [id], onDelete: SetNull)
+
+  @@index([orgId, email])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  orgId       String?  @db.Uuid
+  actorUserId String?  @db.Uuid
+  action      String
+  targetType  String?
+  targetId    String?
+  requestId   String?
+  ip          String?
+  userAgent   String?
+  metadata    Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  organization Organization? @relation(fields: [orgId], references: [id], onDelete: SetNull)
+  actor        User?         @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@index([action, createdAt])
+}
+
+model Collection {
+  id          String               @id @default(uuid()) @db.Uuid
+  orgId       String               @db.Uuid
+  name        String
+  description String?
+  visibility  CollectionVisibility @default(ORG)
+  archivedAt  DateTime?
+  createdById String               @db.Uuid
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  organization Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy    User               @relation("CollectionCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  members      CollectionMember[]
+  documents    Document[]
+
+  @@index([orgId, archivedAt])
+  @@index([orgId, visibility])
+  @@index([orgId, createdById])
+}
+
+model CollectionMember {
+  id           String      @id @default(uuid()) @db.Uuid
+  orgId        String      @db.Uuid
+  collectionId String      @db.Uuid
+  subjectType  SubjectType
+  subjectId    String
+  createdAt    DateTime    @default(now())
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  collection   Collection   @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+
+  @@unique([collectionId, subjectType, subjectId])
+  @@index([orgId, subjectType, subjectId])
+  @@index([collectionId])
+}
+
+model Document {
+  id              String    @id @default(uuid()) @db.Uuid
+  orgId           String    @db.Uuid
+  collectionId    String    @db.Uuid
+  title           String
+  description     String?
+  language        String    @default("en")
+  sourceUrl       String?
+  sha256          String
+  activeVersionId String?   @unique @db.Uuid
+  createdById     String    @db.Uuid
+  deletedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  organization  Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  collection    Collection         @relation(fields: [collectionId], references: [id], onDelete: Restrict)
+  createdBy     User               @relation("DocumentCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  activeVersion DocumentVersion?   @relation("ActiveDocumentVersion", fields: [activeVersionId], references: [id], onDelete: SetNull)
+  versions      DocumentVersion[]  @relation("DocumentVersions")
+  permissions   DocumentPermission[]
+
+  @@unique([orgId, sha256])
+  @@index([orgId, collectionId, deletedAt])
+  @@index([orgId, createdAt])
+  @@index([collectionId])
+}
+
+model DocumentVersion {
+  id                  String         @id @default(uuid()) @db.Uuid
+  orgId               String         @db.Uuid
+  documentId          String         @db.Uuid
+  versionNumber       Int
+  originalFilename    String
+  storagePath         String
+  sizeBytes           Int
+  sha256              String
+  mimeType            String
+  pageCount           Int?
+  status              DocumentStatus @default(UPLOADED)
+  stage               String?
+  errorCode           String?
+  bullJobId           String?
+  indexGeneration     Int            @default(1)
+  chunkCount          Int?
+  pageCoveragePercent Float?
+  chunkerVersion      String?
+  embeddingModel      String?
+  indexedAt           DateTime?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  document     Document     @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Cascade)
+  activeFor    Document?    @relation("ActiveDocumentVersion")
+
+  @@unique([documentId, versionNumber])
+  @@index([orgId, status])
+  @@index([orgId, sha256])
+  @@index([documentId])
+  @@index([bullJobId])
+}
+
+model DocumentPermission {
+  id          String                    @id @default(uuid()) @db.Uuid
+  orgId       String                    @db.Uuid
+  documentId  String                    @db.Uuid
+  subjectType SubjectType
+  subjectId   String
+  effect      DocumentPermissionEffect   @default(ALLOW)
+  createdAt   DateTime                  @default(now())
+  updatedAt   DateTime                  @updatedAt
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  document     Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, subjectType, subjectId])
+  @@index([orgId, documentId])
+  @@index([orgId, subjectType, subjectId])
+  @@index([documentId, effect])
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+enum MessageStatus {
+  COMPLETED
+  FAILED
+}
+
+model Conversation {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String   @db.Uuid
+  userId    String   @db.Uuid
+  title     String   @default("New conversation")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organization Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages     Message[]
+  usageRecords UsageRecord[]
+
+  @@index([orgId, userId, updatedAt])
+  @@index([orgId, updatedAt])
+  @@index([userId, updatedAt])
+}
+
+model Message {
+  id               String        @id @default(uuid()) @db.Uuid
+  orgId            String        @db.Uuid
+  conversationId   String        @db.Uuid
+  role             MessageRole
+  content          String
+  citations        Json          @default("[]")
+  abstained        Boolean       @default(false)
+  latencyMs        Int?
+  promptTokens     Int?
+  completionTokens Int?
+  totalTokens      Int?
+  model            String?
+  promptVersion    String?
+  retrievalConfigHash String?
+  status           MessageStatus @default(COMPLETED)
+  errorCode        String?
+  createdAt        DateTime      @default(now())
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  usageRecord  UsageRecord?
+
+  @@index([orgId, conversationId, createdAt])
+  @@index([conversationId, createdAt])
+  @@index([conversationId, status])
+}
+
+model UsageRecord {
+  id               String   @id @default(uuid()) @db.Uuid
+  orgId            String   @db.Uuid
+  userId           String   @db.Uuid
+  conversationId   String?  @db.Uuid
+  messageId        String?  @unique @db.Uuid
+  model            String?
+  promptTokens     Int      @default(0)
+  completionTokens Int      @default(0)
+  totalTokens      Int      @default(0)
+  latencyMs        Int      @default(0)
+  abstained        Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  organization Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  message      Message?      @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, createdAt])
+  @@index([orgId, userId, createdAt])
+  @@index([conversationId])
+}

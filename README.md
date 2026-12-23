@@ -57,6 +57,7 @@ retrieval → LangGraph → BullMQ → frontend → security hardening and evalu
 ## Docs
 
 - [`docs/FEATURES.md`](docs/FEATURES.md) — modules, acceptance criteria, decision record
+- [`docs/backend-setup-notes.md`](docs/backend-setup-notes.md) — living backend setup notes (Hinglish, setup → deployment)
 - [`docs/evaluation.md`](docs/evaluation.md) — gold sets, metrics, dense/keyword/hybrid results, gate
 - [`docs/reranking.md`](docs/reranking.md) — cross-encoder method, depth decision, latency
 - [`docs/experiments.md`](docs/experiments.md) — every measured result

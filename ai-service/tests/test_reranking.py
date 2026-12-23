@@ -44,7 +44,7 @@ def _hit(
 class _FakeIndex:
     def __init__(self, hits: list[RetrievedChunk]) -> None:
         self.hits = hits
-        self.chunks = ["chunk"]
+        self.size = 1
         self.calls: list[tuple[str, AccessScope, int]] = []
 
     def search(
@@ -152,14 +152,14 @@ def test_wrapper_uses_top_k_when_larger_than_depth() -> None:
     assert len(result) == 5
 
 
-def test_wrapper_passes_scope_and_exposes_chunks() -> None:
+def test_wrapper_passes_scope_and_exposes_size() -> None:
     index = _FakeIndex([_hit("a", 1)])
     wrapped = RerankedIndex(index, _FakeReranker([1.0]), candidate_k=5)
 
     wrapped.search("q", SCOPE, top_k=1)
 
     assert index.calls[0][1] is SCOPE
-    assert wrapped.chunks is index.chunks
+    assert wrapped.size == index.size
 
 
 def test_wrapper_rejects_nonpositive_depths() -> None:

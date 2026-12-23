@@ -1,0 +1,161 @@
+{
+  "schemaVersion": 1,
+  "evaluatedAt": "2026-12-11T00:00:00.000Z",
+  "source": "docs/evaluation.md Day 11 quality + Day 13 latency benchmark",
+  "dataset": {
+    "corpus": "corpus-v2",
+    "gold": "gold_v3",
+    "questions": 50,
+    "chunks": 254,
+    "documents": 5
+  },
+  "indexConfigHash": "f2c166b7505d",
+  "activeConfig": "dense-rerank",
+  "latencyMeasurement": {
+    "method": "50 gold questions, 3 timed searches each, top_k=5, one warmup per config, CPU-only",
+    "includes": [
+      "query_embedding",
+      "postgres_query",
+      "rerank_scoring_if_configured"
+    ],
+    "perStageBreakdownAvailable": false,
+    "note": "The eval runner measures the combined retrieval pipeline; per-stage splits are not emitted yet."
+  },
+  "configs": [
+    {
+      "id": "dense",
+      "label": "dense (pgvector cosine)",
+      "baseConfig": null,
+      "parameters": "PostgreSQL 16.16 + pgvector 1.0.0, HNSW (m=16, ef_construction=64, ef_search=100)",
+      "metrics": {
+        "recallAt1": 0.9,
+        "recallAt3": 0.94,
+        "recallAt5": 0.98,
+        "mrr": 0.929,
+        "ndcgAt5": 0.942
+      },
+      "latencyMs": {
+        "n": 150,
+        "p50": 48.8,
+        "p95": 58.6,
+        "p99": 72.8,
+        "mean": 49.8
+      },
+      "candidateCounts": {
+        "denseCandidates": 5,
+        "keywordCandidates": null,
+        "fusedCandidates": null,
+        "rerankCandidates": null,
+        "returnedTopK": 5
+      }
+    },
+    {
+      "id": "keyword",
+      "label": "keyword (Postgres FTS)",
+      "baseConfig": null,
+      "parameters": "ts_config=english, websearch_to_tsquery OR-joined, ts_rank",
+      "metrics": {
+        "recallAt1": 0.75,
+        "recallAt3": 0.88,
+        "recallAt5": 0.9,
+        "mrr": 0.821,
+        "ndcgAt5": 0.841
+      },
+      "latencyMs": {
+        "n": 150,
+        "p50": 10.5,
+        "p95": 17.6,
+        "p99": 21,
+        "mean": 11.1
+      },
+      "candidateCounts": {
+        "denseCandidates": null,
+        "keywordCandidates": 5,
+        "fusedCandidates": null,
+        "rerankCandidates": null,
+        "returnedTopK": 5
+      }
+    },
+    {
+      "id": "hybrid",
+      "label": "hybrid RRF",
+      "baseConfig": null,
+      "parameters": "dense top 30 + keyword top 30 -> RRF top 40, rrf_k=60",
+      "metrics": {
+        "recallAt1": 0.86,
+        "recallAt3": 0.92,
+        "recallAt5": 0.96,
+        "mrr": 0.899,
+        "ndcgAt5": 0.914
+      },
+      "latencyMs": {
+        "n": 150,
+        "p50": 62.9,
+        "p95": 81.2,
+        "p99": 114.8,
+        "mean": 65
+      },
+      "candidateCounts": {
+        "denseCandidates": 30,
+        "keywordCandidates": 30,
+        "fusedCandidates": 40,
+        "rerankCandidates": null,
+        "returnedTopK": 5
+      }
+    },
+    {
+      "id": "dense-rerank",
+      "label": "dense + rerank depth 10",
+      "baseConfig": "dense",
+      "parameters": "cross-encoder/ms-marco-MiniLM-L-6-v2, depth 10 -> 5, max_length=512",
+      "metrics": {
+        "recallAt1": 0.9,
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "mrr": 0.947,
+        "ndcgAt5": 0.96
+      },
+      "latencyMs": {
+        "n": 150,
+        "p50": 996.5,
+        "p95": 1069,
+        "p99": 1168.8,
+        "mean": 956.6
+      },
+      "candidateCounts": {
+        "denseCandidates": 10,
+        "keywordCandidates": null,
+        "fusedCandidates": null,
+        "rerankCandidates": 10,
+        "returnedTopK": 5
+      }
+    },
+    {
+      "id": "hybrid-rerank",
+      "label": "hybrid + rerank depth 40",
+      "baseConfig": "hybrid",
+      "parameters": "RRF top 40 -> cross-encoder ms-marco-MiniLM-L-6-v2, depth 40 -> 5, max_length=512",
+      "metrics": {
+        "recallAt1": 0.9,
+        "recallAt3": 0.98,
+        "recallAt5": 0.98,
+        "mrr": 0.94,
+        "ndcgAt5": 0.95
+      },
+      "latencyMs": {
+        "n": 150,
+        "p50": 3238.4,
+        "p95": 3905.1,
+        "p99": 4191.1,
+        "mean": 3204.2
+      },
+      "candidateCounts": {
+        "denseCandidates": 30,
+        "keywordCandidates": 30,
+        "fusedCandidates": 40,
+        "rerankCandidates": 40,
+        "returnedTopK": 5
+      }
+    }
+  ]
+}

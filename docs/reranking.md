@@ -1,6 +1,7 @@
 # Cross-encoder reranking — Days 7–9a (corpus-v2)
 
 **Status:** measured 2026-12-10 · 30-question `gold_v1` + 50-question `gold_v2` (historical) + 50-question `gold_v3` (current) · 5 documents · dense retrieval + `cross-encoder/ms-marco-MiniLM-L-6-v2` on CPU. Current results use `corpus-v2` after the PDF span whitespace fix; earlier `corpus-v1` rows are preserved.
+**Active production config (2026-12-22):** `dense-rerank`, depth 10. It has the best quality on `corpus-v2` and is ~3.2x faster than `hybrid-rerank` depth 40; both remain available through the retrieval factory.
 
 Day 7 adds a second retrieval stage. Dense search is fast and good at finding the right
 *document/section*; a cross-encoder reads the query and each candidate chunk **together**
@@ -330,6 +331,7 @@ is present; otherwise check out the commit that produced them.
 
 - **`corpus-v2` remeasurement: done.** The parser fix and `gold_v3` canonicalisation are
   complete; late-day failures are semantic ranking issues, not extraction bugs.
-- **Day 11:** replace `.npz` with pgvector + Postgres FTS + RRF; rerank after RRF over the
-  spec target 40 → 8.
+- **Day 11: done.** pgvector + Postgres FTS + RRF are measured; reranking stays after
+  RRF. Postgres dense+rerank depth 10 reproduces local exactly (R@1 0.900 / R@3 1.000 /
+  R@5 1.000); hybrid+rerank depth 40 is 0.900 / 0.980 / 0.980.
 - Keep `baseline_v0` and Day 7/9a rows forever; never edit a measured row.

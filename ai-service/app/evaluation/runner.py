@@ -27,7 +27,8 @@ __all__ = ["EvalReport", "SearchIndex", "evaluate", "misses"]
 class SearchIndex(Protocol):
     """The minimal index contract evaluation needs."""
 
-    chunks: Sequence[object]
+    @property
+    def size(self) -> int: ...
 
     def search(
         self,
@@ -54,6 +55,7 @@ def evaluate(
     questions: Sequence[GoldQuestion],
     *,
     k_values: Iterable[int] = (1, 3, 5),
+    tenant_id: str = "eval",
 ) -> EvalReport:
     """Retrieve once at max(k) per question, then score every cutoff."""
     ks = normalise_k_values(k_values)
@@ -64,7 +66,7 @@ def evaluate(
     if len(ids) != len(set(ids)):
         raise ValueError("gold question ids must be unique")
 
-    scope = AccessScope(tenant_id="eval", user_id="eval", allow_all=True)
+    scope = AccessScope(tenant_id=tenant_id, user_id="eval", allow_all=True)
     top_k = max(ks)
     scores: list[QuestionScore] = []
 
@@ -77,7 +79,7 @@ def evaluate(
         by_document.setdefault(score.question.document_id, []).append(score)
 
     return EvalReport(
-        index_size=len(index.chunks),
+        index_size=index.size,
         k_values=ks,
         scores=tuple(scores),
         overall=aggregate(scores, ks),

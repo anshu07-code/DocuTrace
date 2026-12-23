@@ -19,6 +19,7 @@ __all__ = [
     "GeneratedAnswer",
     "GenerationError",
     "GeminiGenerator",
+    "extract_token_usage",
     "select_citations",
 ]
 
@@ -36,6 +37,31 @@ class GeneratedAnswer:
     evidence: tuple[RetrievedChunk, ...]
     model: str
     abstained: bool
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+
+
+def extract_token_usage(metadata: object | None) -> tuple[int, int, int]:
+    """Read Gemini usage metadata with a safe zero fallback.
+
+    Test doubles and abstentions do not always carry provider metadata, so
+    every missing/invalid value becomes 0 instead of crashing the answer path.
+    """
+
+    if metadata is None:
+        return (0, 0, 0)
+
+    def _read(name: str) -> int:
+        value = getattr(metadata, name, None)
+        return value if isinstance(value, int) and value >= 0 else 0
+
+    prompt_tokens = _read("prompt_token_count")
+    completion_tokens = _read("candidates_token_count")
+    total_tokens = _read("total_token_count")
+    if total_tokens == 0:
+        total_tokens = prompt_tokens + completion_tokens
+    return (prompt_tokens, completion_tokens, total_tokens)
 
 
 class AnswerGenerator(Protocol):
@@ -93,6 +119,9 @@ class GeminiGenerator:
                 max_output_tokens=800,
             ),
         )
+        prompt_tokens, completion_tokens, total_tokens = extract_token_usage(
+            getattr(response, "usage_metadata", None)
+        )
         try:
             text = (response.text or "").strip()
         except ValueError as exc:
@@ -106,4 +135,7 @@ class GeminiGenerator:
             evidence=tuple(hits),
             model=self._model,
             abstained=text.casefold() == ABSTAIN_TEXT.casefold(),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
         )

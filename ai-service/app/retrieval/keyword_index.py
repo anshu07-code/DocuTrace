@@ -62,6 +62,10 @@ class KeywordIndex:
         total_length = sum(self._document_lengths)
         self._average_length = total_length / len(self.chunks) if self.chunks else 0.0
 
+    @property
+    def size(self) -> int:
+        return len(self.chunks)
+
     def search(
         self,
         query: str,

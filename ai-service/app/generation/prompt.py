@@ -11,10 +11,13 @@ from app.schemas import RetrievedChunk
 
 __all__ = [
     "ABSTAIN_TEXT",
+    "PROMPT_VERSION",
     "SYSTEM_PROMPT",
     "build_user_prompt",
     "render_evidence",
 ]
+
+PROMPT_VERSION = "baseline_v0"
 
 ABSTAIN_TEXT = "I don't have enough evidence to answer that."
 
