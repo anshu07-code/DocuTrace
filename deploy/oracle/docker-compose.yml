@@ -1,0 +1,147 @@
+name: docutrace
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: docutrace
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/oracle/.env}
+      POSTGRES_DB: docutrace
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../../infrastructure/db/migrations/0001_chunks.sql:/docker-entrypoint-initdb.d/0001_chunks.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docutrace -d docutrace"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  ai:
+    build:
+      context: ../../ai-service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql://docutrace:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/oracle/.env}@postgres:5432/docutrace
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?set AI_SERVICE_TOKEN in deploy/oracle/.env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?set GEMINI_API_KEY in deploy/oracle/.env}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "/opt/venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+
+  backend-setup:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+      target: migration
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://docutrace:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/oracle/.env}@postgres:5432/docutrace?schema=app
+      APP_DATABASE_URL: postgresql://docutrace_app:${APP_DATABASE_PASSWORD:?set APP_DATABASE_PASSWORD in deploy/oracle/.env}@postgres:5432/docutrace?schema=app
+    restart: "no"
+
+  backend:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+      target: runtime
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ai:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      APP_BASE_URL: ${APP_BASE_URL:?set APP_BASE_URL in deploy/oracle/.env}
+      CORS_ORIGIN: ${CORS_ORIGIN:?set CORS_ORIGIN in deploy/oracle/.env}
+      DATABASE_URL: postgresql://docutrace:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/oracle/.env}@postgres:5432/docutrace?schema=app
+      APP_DATABASE_URL: postgresql://docutrace_app:${APP_DATABASE_PASSWORD:?set APP_DATABASE_PASSWORD in deploy/oracle/.env}@postgres:5432/docutrace?schema=app
+      REDIS_URL: redis://redis:6379
+      READINESS_TIMEOUT_MS: ${READINESS_TIMEOUT_MS:-1500}
+      REDIS_COMMAND_TIMEOUT_MS: ${REDIS_COMMAND_TIMEOUT_MS:-1000}
+      RATE_LIMIT_ENABLED: "true"
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/oracle/.env}
+      TOKEN_PEPPER: ${TOKEN_PEPPER:?set TOKEN_PEPPER in deploy/oracle/.env}
+      ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-true}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+      EMAIL_FROM: ${EMAIL_FROM:?set EMAIL_FROM in deploy/oracle/.env}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      AI_SERVICE_URL: http://ai:8000
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?set AI_SERVICE_TOKEN in deploy/oracle/.env}
+      AI_SEARCH_TIMEOUT_MS: ${AI_SEARCH_TIMEOUT_MS:-15000}
+      AI_CHAT_TIMEOUT_MS: ${AI_CHAT_TIMEOUT_MS:-60000}
+      CHAT_HISTORY_MESSAGES: ${CHAT_HISTORY_MESSAGES:-12}
+      SUPABASE_URL: ${SUPABASE_URL:?set SUPABASE_URL in deploy/oracle/.env}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:?set SUPABASE_SERVICE_ROLE_KEY in deploy/oracle/.env}
+      SUPABASE_STORAGE_BUCKET: ${SUPABASE_STORAGE_BUCKET:-documents}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-26214400}
+      SIGNED_DOWNLOAD_URL_TTL_SECONDS: ${SIGNED_DOWNLOAD_URL_TTL_SECONDS:-300}
+      START_DOCUMENT_WORKER: ${START_DOCUMENT_WORKER:-true}
+      INGESTION_WORKER_CONCURRENCY: ${INGESTION_WORKER_CONCURRENCY:-2}
+      AI_INGEST_TIMEOUT_MS: ${AI_INGEST_TIMEOUT_MS:-120000}
+      LLM_PRICE_TABLE_JSON: ${LLM_PRICE_TABLE_JSON:-{}}
+      LLM_DEFAULT_INPUT_PRICE_PER_1M: ${LLM_DEFAULT_INPUT_PRICE_PER_1M:-0}
+      LLM_DEFAULT_OUTPUT_PRICE_PER_1M: ${LLM_DEFAULT_OUTPUT_PRICE_PER_1M:-0}
+    ports:
+      - "127.0.0.1:4000:4000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      BACKEND_HOST: ${BACKEND_HOST:?set BACKEND_HOST in deploy/oracle/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  redisdata:
+  caddy_data:
+  caddy_config:

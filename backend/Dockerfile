@@ -1,14 +1,16 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:22-bookworm-slim AS build
+FROM node:22-bookworm-slim AS base
 
 WORKDIR /app
-
-ENV NODE_ENV=development
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openssl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+
+FROM base AS deps
+
+ENV NODE_ENV=development
 
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev
@@ -16,26 +18,30 @@ RUN npm ci --include=dev
 COPY prisma ./prisma
 RUN npm run db:generate
 
+FROM deps AS build
+
 COPY tsconfig.json ./
 COPY src ./src
+RUN npm run build
 
-RUN npm run build \
-    && npm prune --omit=dev \
-    && npm cache clean --force
+# One-shot image for schema migrations, role setup, and the role-permission seed.
+FROM build AS migration
 
-FROM node:22-bookworm-slim AS runtime
+ENV NODE_ENV=production
 
-WORKDIR /app
+CMD ["sh", "-c", "node scripts/setup-db-roles.mjs && npx prisma migrate deploy && npm run db:seed && node scripts/setup-db-roles.mjs"]
+
+FROM base AS runtime
 
 ENV NODE_ENV=production
 ENV PORT=4000
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends openssl ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /app/package.json /app/package-lock.json ./
+COPY --from=build /app/node_modules ./node_modules
+RUN npm prune --omit=dev \
+    && npm cache clean --force \
+    && chown -R node:node /app
 
-COPY --from=build --chown=node:node /app/package.json /app/package-lock.json ./
-COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/prisma ./prisma
 COPY --from=build --chown=node:node /app/scripts ./scripts
